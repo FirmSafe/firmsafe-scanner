@@ -1,0 +1,124 @@
+# FirmSafe composite GitHub Action (SPEC.md 4.10).
+# Installs one hash-pinned package (PyYAML), runs the scan from the action's
+# own source tree, verifies the export in a separate visible step, then
+# publishes the report as the job summary and as an artifact whenever the scan
+# wrote a verified export, also when fail-on-high-risk then fails the job.
+name: "FirmSafe review-depth scan"
+description: >-
+  Measures how much review large pull requests to critical paths received.
+  Stores no source code and no personal data.
+author: "firmsafe"
+
+inputs:
+  github-token:
+    description: "Token for the GitHub API."
+    required: false
+    default: ${{ github.token }}
+  repo:
+    description: "Repository to scan, as OWNER/REPO."
+    required: false
+    default: ${{ github.repository }}
+  policy:
+    description: "Path to the policy file, relative to the workspace."
+    required: false
+    default: "COGNITIVE.md"
+  heuristic-tiers:
+    description: "true to scan without a policy file, using what the repository declares, its file tree and folder keywords."
+    required: false
+    default: "false"
+  days:
+    description: "Scan window in days, from 1 to 366."
+    required: false
+    default: "90"
+  max-api-requests:
+    description: "Hard limit on GitHub API requests."
+    required: false
+    default: "800"
+  out-json:
+    description: "Path of the summary file, relative to the workspace."
+    required: false
+    default: "firmsafe-summary.json"
+  out-md:
+    description: "Path of the report file, relative to the workspace."
+    required: false
+    default: "firmsafe-report.md"
+  fail-on-high-risk:
+    description: "true to fail the job when a module is flagged HIGH_REVIEW_COMPRESSION."
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install hash-pinned PyYAML
+      shell: bash
+      run: |
+        python -m pip install --require-hashes --only-binary=:all: --no-deps \
+          -r "${{ github.action_path }}/requirements-action.txt"
+
+    - name: Scan review depth
+      id: scan
+      shell: bash
+      env:
+        # Inputs reach the shell through the environment, never by interpolation,
+        # so a crafted input cannot inject shell commands.
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        FIRMSAFE_REPO: ${{ inputs.repo }}
+        FIRMSAFE_POLICY: ${{ inputs.policy }}
+        FIRMSAFE_HEURISTIC: ${{ inputs.heuristic-tiers }}
+        FIRMSAFE_DAYS: ${{ inputs.days }}
+        FIRMSAFE_MAX_API_REQUESTS: ${{ inputs.max-api-requests }}
+        FIRMSAFE_OUT_JSON: ${{ inputs.out-json }}
+        FIRMSAFE_OUT_MD: ${{ inputs.out-md }}
+        FIRMSAFE_FAIL_ON_HIGH_RISK: ${{ inputs.fail-on-high-risk }}
+        PYTHONPATH: ${{ github.action_path }}/src
+      run: |
+        options=()
+        if [ "$FIRMSAFE_HEURISTIC" = "true" ]; then options+=(--heuristic-tiers); fi
+        if [ "$FIRMSAFE_FAIL_ON_HIGH_RISK" = "true" ]; then options+=(--fail-on-high-risk); fi
+        # Exit 1 (high risk) and every other exit code must fail this step, so
+        # the code is kept for the publishing steps before it is returned.
+        set +e
+        python -m firmsafe scan \
+          --repo "$FIRMSAFE_REPO" \
+          --days "$FIRMSAFE_DAYS" \
+          --max-api-requests "$FIRMSAFE_MAX_API_REQUESTS" \
+          --out-json "$FIRMSAFE_OUT_JSON" \
+          --out-md "$FIRMSAFE_OUT_MD" \
+          "${options[@]}" \
+          --policy "$FIRMSAFE_POLICY"
+        scan_exit=$?
+        set -e
+        echo "exit_code=$scan_exit" >> "$GITHUB_OUTPUT"
+        exit "$scan_exit"
+
+    - name: Verify export (standard library only)
+      id: verify
+      if: always()
+      shell: bash
+      env:
+        FIRMSAFE_OUT_JSON: ${{ inputs.out-json }}
+      run: |
+        python "${{ github.action_path }}/scripts/verify_export.py" "$FIRMSAFE_OUT_JSON"
+
+    # The scan exits 0 or 1 only after it wrote both files and verified the
+    # export. The report is published then, also when the scan step failed
+    # with exit 1. When the verification step fails, nothing is published and
+    # that step fails the job.
+    - name: Add report to job summary
+      if: "always() && steps.verify.outcome == 'success' && (steps.scan.outputs.exit_code == '0' || steps.scan.outputs.exit_code == '1')"
+      shell: bash
+      env:
+        FIRMSAFE_OUT_MD: ${{ inputs.out-md }}
+      run: |
+        cat "$FIRMSAFE_OUT_MD" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload scan artifacts
+      if: "always() && steps.verify.outcome == 'success' && (steps.scan.outputs.exit_code == '0' || steps.scan.outputs.exit_code == '1')"
+      uses: actions/upload-artifact@v4
+      with:
+        name: firmsafe-review-depth
+        path: |
+          ${{ inputs.out-json }}
+          ${{ inputs.out-md }}
+        if-no-files-found: error

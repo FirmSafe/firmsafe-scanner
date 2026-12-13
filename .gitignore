@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Scan outputs
+firmsafe-summary.json
+firmsafe-report.md
+
+# Test coverage data
+.coverage

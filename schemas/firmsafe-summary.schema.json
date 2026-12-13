@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FirmSafeSummaryExport",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "window_days",
+    "policy_mode",
+    "privacy_policy",
+    "repo_overview",
+    "tier_2_modules"
+  ],
+  "properties": {
+    "schema_version": { "const": "0.1.0" },
+    "generated_at_utc": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "window_days": { "type": "integer", "minimum": 1, "maximum": 366 },
+    "policy_mode": { "enum": ["explicit", "heuristic"] },
+    "privacy_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_contributors_k", "min_large_prs_n", "contributor_window_days"],
+      "properties": {
+        "min_contributors_k": { "type": "integer", "minimum": 3 },
+        "min_large_prs_n": { "type": "integer", "minimum": 3 },
+        "contributor_window_days": { "type": "integer", "minimum": 90 }
+      }
+    },
+    "repo_overview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_merged_prs_analyzed",
+        "bots_and_excluded_prs_skipped",
+        "tier_2_merged_prs",
+        "tier_2_pr_share_pct"
+      ],
+      "properties": {
+        "total_merged_prs_analyzed": { "type": "integer", "minimum": 0 },
+        "bots_and_excluded_prs_skipped": { "type": "integer", "minimum": 0 },
+        "tier_2_merged_prs": { "type": "integer", "minimum": 0 },
+        "tier_2_pr_share_pct": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+      }
+    },
+    "tier_2_modules": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["module_path", "status", "basis"],
+            "properties": {
+              "module_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+              },
+              "basis": { "enum": ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"] },
+              "status": {
+                "enum": ["SUPPRESSED_K_ANONYMITY", "SUPPRESSED_LOW_SAMPLE"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "module_path",
+              "status",
+              "basis",
+              "large_tier2_pr_count",
+              "zero_comment_approval_rate",
+              "fast_uncommented_approval_rate",
+              "median_last_push_to_approval_min",
+              "post_first_review_commit_ratio",
+              "risk_flag"
+            ],
+            "properties": {
+              "module_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+              },
+              "basis": { "enum": ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"] },
+              "status": { "const": "REPORTED" },
+              "large_tier2_pr_count": { "type": "integer", "minimum": 3 },
+              "zero_comment_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "fast_uncommented_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "median_last_push_to_approval_min": {
+                "type": ["number", "null"],
+                "minimum": 0.0
+              },
+              "post_first_review_commit_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "risk_flag": {
+                "enum": [
+                  "HIGH_REVIEW_COMPRESSION",
+                  "MODERATE_REVIEW_COMPRESSION",
+                  "HEALTHY_OVERSIGHT"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+
