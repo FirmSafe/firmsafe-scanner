@@ -49,6 +49,7 @@ REPORTED_MODULE_KEYS = frozenset(
         "status",
         "basis",
         "large_tier2_pr_count",
+        "folded_duplicate_pr_count",
         "zero_comment_approval_rate",
         "fast_uncommented_approval_rate",
         "median_last_push_to_approval_min",
@@ -259,6 +260,7 @@ def _check_module(module: object, index: int) -> None:
         return
 
     _expect_int(obj["large_tier2_pr_count"], f"{path}.large_tier2_pr_count", minimum=3)
+    _expect_int(obj["folded_duplicate_pr_count"], f"{path}.folded_duplicate_pr_count", minimum=0)
     _expect_number(obj["zero_comment_approval_rate"], f"{path}.zero_comment_approval_rate", 0.0, 1.0)
     _expect_number(obj["fast_uncommented_approval_rate"], f"{path}.fast_uncommented_approval_rate", 0.0, 1.0)
     _expect_number(obj["post_first_review_commit_ratio"], f"{path}.post_first_review_commit_ratio", 0.0, 1.0)

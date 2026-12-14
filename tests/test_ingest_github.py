@@ -1098,7 +1098,7 @@ def test_scan_records_feed_the_metrics(github):
             index + 1,
             author=author,
             merged=merged,
-            files=[api_file("services/billing/a.py", 150, 150)],
+            files=[api_file(f"services/billing/{index}.py", 150, 150)],
             reviews=[
                 {
                     "user": {"login": "b", "type": "User"},

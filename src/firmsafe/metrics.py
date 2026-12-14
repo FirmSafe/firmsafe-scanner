@@ -195,8 +195,80 @@ def assess_pull_request(pr: PullRequestRecord, policy: CognitivePolicy) -> PullA
 
 
 def _is_large(files: tuple[FileStat, ...], policy: CognitivePolicy) -> bool:
-    mod_loc = sum(item.additions + item.deletions for item in files)
-    return mod_loc >= policy.thresholds.large_pr_net_loc
+    """Whether a module change is large and contains more than a code removal.
+
+    A deletion-dominated change (at most one added line per 100 deleted lines)
+    is not evidence of review depth for new or changed code. The integer form
+    avoids floating-point boundary differences.
+    """
+    additions = sum(item.additions for item in files)
+    deletions = sum(item.deletions for item in files)
+    if additions * 100 <= deletions:
+        return False
+    return additions + deletions >= policy.thresholds.large_pr_net_loc
+
+
+def _change_signature(pr: PullRequestRecord) -> tuple[tuple[str, int, int, str], ...]:
+    """The full non-excluded file statistics of a PR, in canonical order."""
+    return tuple(
+        sorted(
+            (item.filename, item.additions, item.deletions, item.status)
+            for item in pr.files
+        )
+    )
+
+
+def _pr_order(pr: PullRequestRecord) -> tuple:
+    return (pr.created_at, pr.merged_at, _change_signature(pr))
+
+
+def _is_change_copy(first: PullRequestRecord, second: PullRequestRecord) -> bool:
+    """Recognize a ported change without reading branch names or source text.
+
+    Exact file statistics are strong enough evidence across authors. When the
+    statistics differ, require one author and nested whole-PR file sets: ports
+    often gain or lose branch-specific files, while unrelated work by different
+    people on the same files does not collapse into one sample.
+    """
+    if _change_signature(first) == _change_signature(second):
+        return True
+    if first.author_token != second.author_token:
+        return False
+    first_paths = {item.filename for item in first.files}
+    second_paths = {item.filename for item in second.files}
+    return first_paths <= second_paths or second_paths <= first_paths
+
+
+def _fold_change_copies(
+    candidates: list[tuple[PullRequestRecord, tuple[FileStat, ...]]],
+) -> tuple[list[tuple[PullRequestRecord, tuple[FileStat, ...]]], int]:
+    """Keep the earliest PR of each connected copy group and count the rest."""
+    ordered = sorted(candidates, key=lambda item: _pr_order(item[0]))
+    parents = list(range(len(ordered)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(first: int, second: int) -> None:
+        first_root = find(first)
+        second_root = find(second)
+        if first_root != second_root:
+            parents[second_root] = first_root
+
+    for index, (pr, _files) in enumerate(ordered):
+        for earlier in range(index):
+            if _is_change_copy(pr, ordered[earlier][0]):
+                union(earlier, index)
+
+    groups: dict[int, list[tuple[PullRequestRecord, tuple[FileStat, ...]]]] = {}
+    for index, item in enumerate(ordered):
+        groups.setdefault(find(index), []).append(item)
+    representatives = [min(group, key=lambda item: _pr_order(item[0])) for group in groups.values()]
+    representatives.sort(key=lambda item: _pr_order(item[0]))
+    return representatives, len(candidates) - len(representatives)
 
 
 def compute_module_reports(
@@ -245,11 +317,12 @@ def compute_module_reports(
             continue
 
         # Rule 2: minimum sample of large Tier-2 pull requests in the scan window.
-        qualifying = [
+        candidates = [
             (pr, files)
             for pr, files in touched[module]
             if pr.merged_at >= metrics_cutoff and _is_large(files, policy)
         ]
+        qualifying, folded_count = _fold_change_copies(candidates)
         count = len(qualifying)
         if count < policy.privacy.min_large_prs_n:
             reports.append(
@@ -278,6 +351,7 @@ def compute_module_reports(
                 module_path=module,
                 status="REPORTED",
                 large_tier2_pr_count=count,
+                folded_duplicate_pr_count=folded_count,
                 zero_comment_approval_rate=zero_rate,
                 fast_uncommented_approval_rate=fast_rate,
                 median_last_push_to_approval_min=median,

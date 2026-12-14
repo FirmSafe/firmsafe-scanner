@@ -23,9 +23,10 @@ firmsafe turns that into an aggregate signal for each critical directory:
 2. **List merged pull requests.** The scan walks closed pull requests newest first and stops when it passes the lookback window.
 3. **Discard diffs immediately.** GitHub returns each changed file's diff in its response. firmsafe removes the diff and file URLs from each record before doing anything else with it.
 4. **Group files into modules.** Each file is matched against the Tier 2 patterns. Files that match exclusions such as lockfiles are dropped first.
-5. **Apply two thresholds.** Metrics are published for a module only when enough distinct people contributed to it and enough large pull requests touched it.
-6. **Compute metrics and risk flags** for the modules that pass both thresholds.
-7. **Write and verify.** The scan writes `firmsafe-summary.json`, verifies it, then writes `firmsafe-report.md`.
+5. **Set aside removals and count copies once.** A change that only removes code does not make a pull request large. Copies of one change across branches are folded into one sample entry.
+6. **Apply two thresholds.** Metrics are published for a module only when enough distinct people contributed to it and enough large pull requests touched it.
+7. **Compute metrics and risk flags** for the modules that pass both thresholds.
+8. **Write and verify.** The scan writes `firmsafe-summary.json`, verifies it, then writes `firmsafe-report.md`.
 
 ## Quick start
 
@@ -308,6 +309,7 @@ A busy repository needs a larger limit or a shorter window. For example, `--max-
       "status": "REPORTED",
       "basis": "COGNITIVE_MD",
       "large_tier2_pr_count": 9,
+      "folded_duplicate_pr_count": 4,
       "zero_comment_approval_rate": 0.444,
       "fast_uncommented_approval_rate": 0.222,
       "median_last_push_to_approval_min": 4.2,
@@ -350,7 +352,7 @@ A busy repository needs a larger limit or a shorter window. For example, `--max-
 
 | Term | Meaning |
 | --- | --- |
-| Large Tier 2 pull request | A merged pull request written by a person, whose files in one module total at least `large_pr_net_loc` added and deleted lines. |
+| Large Tier 2 pull request | A merged pull request written by a person whose files in one module total at least `large_pr_net_loc` added and deleted lines, with more than one added line per 100 deleted lines. Copies then count once, as explained below. |
 | Human approval | An `APPROVED` review from a person other than the pull request author, submitted before the merge. |
 | Substantive feedback | An inline review comment from a person other than the author. Or a review from a person other than the author that requests changes, has a comment state, or has a body of at least 25 characters that is not a stock phrase. |
 | Paired pull request | A pull request with a `paired`, `pair-programmed`, `mob` or `mob-programmed` label, or with a commit whose `Co-authored-by:` trailer names a person rather than a known AI coding tool. |
@@ -358,13 +360,23 @@ A busy repository needs a larger limit or a shorter window. For example, `--max-
 
 Stock phrases are `lgtm`, `looks good to me`, `looks good`, `approved`, `ship it` and `good to merge`. Known AI coding tools include Claude, Copilot, Cursor, ChatGPT, Gemini, Codeium, Windsurf, Aider and Devin.
 
+### Copies and removals
+
+Two rules keep a branch port or a large cleanup from looking like a separate, weakly reviewed change. Both use only the file paths and line counts that the scan already has.
+
+- **A removal is not a large review sample.** A pull request qualifies only when its module has more than one added line per 100 deleted lines. Zero additions also fail this test. The boundary catches a removal with a small mechanical edit, not just a file deletion.
+- **Copies of one change count once.** Two qualifying pull requests are copies when their complete file lists, statuses and line counts are identical. This works even when another person carries the patch. When those statistics differ, they are copies only when the same person wrote both pull requests and one pull request's complete set of changed file paths contains the other's. That second rule allows a port to gain or lose branch-specific files.
+
+Every pull request connected by these comparisons forms one change. The change keeps the review evidence of the earliest pull request opened for it; ties use the earliest merge time and then the canonical file statistics. A later port with an uncommented approval therefore cannot replace the original review history.
+
 | Metric | Definition |
 | --- | --- |
-| `large_tier2_pr_count` | Number of large Tier 2 pull requests in the module during the scan window. Always 3 or more in a reported module. |
-| `zero_comment_approval_rate` | Share of them that received a human approval but no substantive feedback, and were not paired. |
-| `fast_uncommented_approval_rate` | Share of them whose latest human approval came less than `fast_approval_minutes` after the last commit was ready for review, with no substantive feedback and no pairing. |
-| `median_last_push_to_approval_min` | Median number of minutes between the last commit ready for review and the latest human approval, across pull requests that had both. `null` when none did. |
-| `post_first_review_commit_ratio` | Share of them with at least one ordinary commit authored after the first substantive feedback. Merge commits do not count. |
+| `large_tier2_pr_count` | Number of distinct large Tier 2 changes in the module during the scan window, after removals are excluded and copies are folded. Always 3 or more in a reported module. |
+| `folded_duplicate_pr_count` | Number of qualifying pull requests that were folded into other changes in this module. For example, `large_tier2_pr_count: 3` and `folded_duplicate_pr_count: 4` mean seven qualifying pull requests represented three changes. |
+| `zero_comment_approval_rate` | Share of the distinct changes that received a human approval but no substantive feedback, and were not paired. |
+| `fast_uncommented_approval_rate` | Share of the distinct changes whose latest human approval came less than `fast_approval_minutes` after the last commit was ready for review, with no substantive feedback and no pairing. |
+| `median_last_push_to_approval_min` | Median number of minutes between the last commit ready for review and the latest human approval, across distinct changes that had both. `null` when none did. |
+| `post_first_review_commit_ratio` | Share of distinct changes with at least one ordinary commit authored after the first substantive feedback. Merge commits do not count. |
 
 Ratios are rounded to three decimal places. The median is rounded to one.
 
@@ -376,8 +388,8 @@ Every reported module gets one flag. The thresholds are starting points to tune,
 
 | Flag | Condition |
 | --- | --- |
-| `HIGH_REVIEW_COMPRESSION` | Any of: zero-comment approvals in 35% or more of large pull requests, fast uncommented approvals in 20% or more, or commits after review in fewer than 15%. |
-| `MODERATE_REVIEW_COMPRESSION` | Not high, and any of: zero-comment approvals in 20% or more, or commits after review in fewer than 30%. |
+| `HIGH_REVIEW_COMPRESSION` | Any of: zero-comment approvals in 35% or more of distinct large changes, fast uncommented approvals in 20% or more, or commits after review in fewer than 15%. |
+| `MODERATE_REVIEW_COMPRESSION` | Not high, and any of: zero-comment approvals in 20% or more of distinct large changes, or commits after review in fewer than 30%. |
 | `HEALTHY_OVERSIGHT` | None of the above. |
 
 ### Suppressed modules
@@ -389,7 +401,7 @@ A module gets no metrics unless it passes two checks, in this order:
 | `SUPPRESSED_K_ANONYMITY` | Fewer than `min_distinct_contributors_k` distinct people wrote, reviewed or commented on the module's pull requests during the contributor window. |
 | `SUPPRESSED_LOW_SAMPLE` | Fewer than `min_large_prs_n` large Tier 2 pull requests touched the module during the scan window. |
 
-A suppressed module lists only `module_path`, `status` and `basis`. Its contributor count, its pull request count and all rates are left out, so a reader cannot work back to a number that describes one or two people or pull requests.
+A suppressed module lists only `module_path`, `status` and `basis`. Its contributor count, its number of distinct changes, its folded-copy count and all rates are left out, so a reader cannot work back to a number that describes one or two people or pull requests.
 
 With the default 90-day window, many modules in a mid-sized repository are suppressed for a small sample. A longer window, for example `--days 180`, gives the metrics more pull requests to work with.
 
@@ -398,7 +410,7 @@ With the default 90-day window, many modules in a mid-sized repository are suppr
 `firmsafe-report.md` is a one-page summary for engineering leaders and auditors:
 
 1. **Run details and privacy notice.** The window, the policy mode, the pull request counts, and what firmsafe does with personal data.
-2. **Module table.** One row per module with its path, what found it (`Found by`), each metric, the risk flag, or the reason it was suppressed. A short list above the table explains the `Found by` values in plain words.
+2. **Module table.** One row per module with its path, what found it (`Found by`), the number of distinct large changes and copied pull requests folded, each review metric, the risk flag, or the reason it was suppressed. A short list above the table explains the `Found by` values in plain words, and a note below explains copy folding and removals.
 3. **SOC 2 crosswalk.** See [SOC 2 crosswalk](#soc-2-crosswalk).
 4. **Next step.** For each module flagged `HIGH_REVIEW_COMPRESSION`, the report suggests a 30-minute voluntary pairing exercise run without AI assistance, to check whether the team's runbooks cover the module.
 
@@ -421,7 +433,7 @@ python scripts/verify_export.py firmsafe-summary.json
 The verifier uses only the Python standard library, so it runs with no packages installed. It is small enough to read in a few minutes. It checks:
 
 - **Exact key lists.** Every object may contain only the keys of its kind, and required keys must be present.
-- **Types and floors.** Numbers must be numbers, integers must be integers and not `true` or `false`, and thresholds and counts must respect their minimums of 3.
+- **Types and floors.** Numbers must be numbers, integers must be integers and not `true` or `false`, thresholds and counts must respect their minimums (3 for a reported change count, 0 for folded copies), and a suppressed module must not carry any count.
 - **Allowed values.** Statuses, risk flags and policy mode must be one of the documented values, and `module_path` must be a plain directory path.
 - **No identifiers or code.** Every string in the file is scanned for line breaks, email addresses, `@handles` at the start of a value or after whitespace (a `@` inside a path, such as `packages/@acme/core`, is not a handle; a module path that starts with `@` is), 40- and 64-character hexadecimal digests such as commit hashes, and diff or code markers such as `@@`, `diff --git`, `def name(` and `SELECT`.
 - **Suppressed modules carry no numbers.** A module with a suppressed status must not have a count, a rate or a flag.
@@ -528,6 +540,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 
 ## Limitations
 
+- **Copy folding is a metadata rule.** It does not read patches or branch names. Independent pull requests with identical file statistics, or by one author with nested file sets, can be folded by mistake; a heavily rewritten port can also remain separate. The reported folded count makes the first case visible.
 - **Approval latency is not time spent reviewing.** firmsafe measures the gap between the last commit and the approval. A reviewer who reads a change carefully and approves it soon after the final small fix looks the same as a reviewer who did not read it.
 - **Push times are inferred.** GitHub's API does not report when a commit was pushed. firmsafe uses the commit author time and the pull request creation time.
 - **Pairing needs a signal.** Pair programming is recognized only by labels and co-author trailers. Unmarked pair work is not recognized.

@@ -260,6 +260,7 @@ class ModuleReport:
     module_path: str
     status: ModuleStatus
     large_tier2_pr_count: int | None = None
+    folded_duplicate_pr_count: int | None = None
     zero_comment_approval_rate: float | None = None
     fast_uncommented_approval_rate: float | None = None
     median_last_push_to_approval_min: float | None = None
@@ -276,6 +277,7 @@ class ModuleReport:
         if self.status == "REPORTED":
             numeric = (
                 self.large_tier2_pr_count,
+                self.folded_duplicate_pr_count,
                 self.zero_comment_approval_rate,
                 self.fast_uncommented_approval_rate,
                 self.post_first_review_commit_ratio,
@@ -288,6 +290,7 @@ class ModuleReport:
                 v is not None
                 for v in (
                     self.large_tier2_pr_count,
+                    self.folded_duplicate_pr_count,
                     self.zero_comment_approval_rate,
                     self.fast_uncommented_approval_rate,
                     self.median_last_push_to_approval_min,

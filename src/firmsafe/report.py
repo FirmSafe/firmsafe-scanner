@@ -8,7 +8,7 @@ a table or inject markup.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -108,7 +108,7 @@ def build_summary(
 ) -> dict[str, Any]:
     """Assemble the export structure of schemas/firmsafe-summary.schema.json."""
     policy = result.policy
-    moment = generated_at or result.scanned_at
+    moment = generated_at or datetime.now(timezone.utc)
     modules: list[dict[str, Any]] = []
     for report in sorted(reports, key=lambda item: item.module_path):
         entry: dict[str, Any] = {
@@ -119,6 +119,7 @@ def build_summary(
         if report.status == "REPORTED":
             for name in (
                 "large_tier2_pr_count",
+                "folded_duplicate_pr_count",
                 "zero_comment_approval_rate",
                 "fast_uncommented_approval_rate",
                 "post_first_review_commit_ratio",
@@ -128,7 +129,7 @@ def build_summary(
             # Required by the schema: null when no pull request had a measurable approval latency.
             entry["median_last_push_to_approval_min"] = report.median_last_push_to_approval_min
         modules.append(entry)
-    contributor_window = (moment - result.privacy_cutoff).days
+    contributor_window = (result.scanned_at - result.privacy_cutoff).days
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -210,18 +211,19 @@ def render_markdown(summary: dict[str, Any]) -> str:
         lines += ["No Tier 2 module was touched by a merged pull request in the scan window.", ""]
     else:
         lines += [
-            "| Module | Found by | Status | Large Tier 2 PRs | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Module | Found by | Status | Large Tier 2 PRs | Copied PRs folded | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for module in modules:
             name = escape_md_cell(module["module_path"])
             found = escape_md_cell(BASIS_LABELS.get(module["basis"], module["basis"]))
             if module["status"] == "REPORTED":
                 lines.append(
-                    "| {name} | {found} | Reported | {count} | {zero} | {fast} | {median} | {post} | {risk} |".format(
+                    "| {name} | {found} | Reported | {count} | {folded} | {zero} | {fast} | {median} | {post} | {risk} |".format(
                         name=name,
                         found=found,
                         count=int(module["large_tier2_pr_count"]),
+                        folded=int(module["folded_duplicate_pr_count"]),
                         zero=_rate(module["zero_comment_approval_rate"]),
                         fast=_rate(module["fast_uncommented_approval_rate"]),
                         median=(
@@ -242,10 +244,13 @@ def render_markdown(summary: dict[str, Any]) -> str:
                 )
                 lines.append(
                     f"| {name} | {found} | {escape_md_cell(reason)} No numbers are shown for this module. |"
-                    " — | — | — | — | — | — |"
+                    " — | — | — | — | — | — | — |"
                 )
         lines += [
             "",
+            "A large Tier 2 pull request adds or changes code and is not deletion-dominated: it has more than one added line per "
+            "100 deleted lines in the module. Copies of one change count once, and the table keeps the review evidence of the "
+            "earliest pull request opened for that change. Copied PRs folded is the number removed from the sample by this rule. "
             "A zero-comment approval is an approval by a person other than the author, with no comment, "
             "change request or substantive review and no pairing signal. A fast uncommented approval came "
             "within the configured minutes after the last change was ready for review. Rates are shares of "

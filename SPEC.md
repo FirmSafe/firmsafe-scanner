@@ -144,6 +144,7 @@ Define canonical exit codes (`EXIT_OK = 0`, `EXIT_HIGH_RISK = 1`, `EXIT_VERIFY_F
 * `module_path: str`
 * `status: Literal["REPORTED", "SUPPRESSED_K_ANONYMITY", "SUPPRESSED_LOW_SAMPLE"]`
 * `large_tier2_pr_count: int | None = None`
+* `folded_duplicate_pr_count: int | None = None` (required and at least `0` on a reported module; absent on a suppressed module)
 * `zero_comment_approval_rate: float | None = None`
 * `fast_uncommented_approval_rate: float | None = None`
 * `median_last_push_to_approval_min: float | None = None`
@@ -275,13 +276,19 @@ item.pop("contents_url", None)
 2. **Dual Suppression Rules (Applied Per Discovered Tier-2 `module_path`):**
 * **Rule 1 (`k`-Anonymity over `privacy_cutoff` 180-day window):** Collect distinct human pseudonym tokens across all non-bot PRs touching `module_path` (`pr.author_token`, non-bot `r.reviewer_token`, non-bot `c.author_token`). If `len(distinct_tokens) < policy.privacy.min_distinct_contributors_k`, emit:
 `ModuleReport(module_path=mod, status="SUPPRESSED_K_ANONYMITY")` (all numeric fields `None`).
-* **Rule 2 (Minimum Sample `N` over `metrics_cutoff` 90-day window):** Among non-bot PRs with `merged_at >= metrics_cutoff`, compute module-specific net LOC `mod_loc = sum(f.additions + f.deletions for f in pr_mod_files)`. Filter to large PRs where `mod_loc >= policy.thresholds.large_pr_net_loc` (default `200`). Let `N = len(qualifying_prs)`. If `N < policy.privacy.min_large_prs_n` (default `3`), emit:
-`ModuleReport(module_path=mod, status="SUPPRESSED_LOW_SAMPLE")` (all numeric fields `None`—never leak `N=1` or `N=2` counts or rates).
+* **Rule 2 (Minimum Sample `N` over `metrics_cutoff` 90-day window):** Among non-bot PRs with `merged_at >= metrics_cutoff`, compute module-specific `mod_loc = sum(f.additions + f.deletions for f in pr_mod_files)` and `mod_additions = sum(f.additions for f in pr_mod_files)` / `mod_deletions = sum(f.deletions for f in pr_mod_files)`. A PR qualifies as large only when `mod_loc >= policy.thresholds.large_pr_net_loc` (default `200`) and `mod_additions * 100 > mod_deletions`; deletion-dominated changes add at most one line per 100 deleted lines and do not qualify. Fold qualifying copies of one change as defined below. Let `N` be the number of distinct changes. If `N < policy.privacy.min_large_prs_n` (default `3`), emit:
+`ModuleReport(module_path=mod, status="SUPPRESSED_LOW_SAMPLE")` (all numeric fields `None`—never leak `N=1` or `N=2` counts, folded-copy counts or rates).
+
+  **Copy-folding rule (no new API requests):** Compare only each PR's already-scrubbed, non-excluded `FileStat` records. Two qualifying PRs are copies when either:
+  1. their complete ordered multisets of `(filename, additions, deletions, status)` are identical, regardless of author; or
+  2. they have the same `author_token` and one PR's complete set of changed filenames contains the other's (equal sets and proper subsets both qualify).
+
+  Join every PR connected by these comparisons into one change. Keep the PR with the earliest `created_at` (then earliest `merged_at`, then the canonical file-statistics signature) as its representative, and use only that PR's review, comment and commit metadata in every metric. `folded_duplicate_pr_count` is the number of other qualifying PRs in the group. The rule catches identical patches carried by different people and same-author ports that gain branch-only files or line-count differences. Different authors with the same paths but different statistics remain separate samples.
 
 
 3. **Rebase-Safe Timestamp Proxy & Core Metrics (Only When `k >= min_k` AND `N >= min_n`):**
 * *Timestamp Proxy Contract:* GitHub's REST `/commits` endpoint provides git `author.date` (`authored_at`) and `committer.date` (`committed_at`), not server push timestamps. Clicking *"Update branch (rebase)"* rewrites `committed_at` to the rebase instant while preserving `authored_at`, whereas authoring commits locally days before opening a PR makes `authored_at` precede `pr.created_at`. Therefore, for each non-merge commit `c`, define its review-availability timestamp as `effective_ready_at(c, pr) = max(c.authored_at, pr.created_at)`.
-* For each qualifying large PR `p` (`N >= 3`):
+* For each qualifying large PR `p` that remains after deletion filtering and copy folding (`N >= 3` distinct changes):
 * `paired = is_human_paired(p)`
 * `substantive_feedback_times`: timestamps of all non-bot, non-author `p.inline_comments` (`c.created_at`) plus non-bot, non-author `p.reviews` (`r.submitted_at`) where `r.state in {"CHANGES_REQUESTED", "COMMENTED"}` or `r.is_substantive_body`.
 * `substantive_count = len(substantive_feedback_times)`
@@ -293,6 +300,7 @@ item.pop("contents_url", None)
 
 
 * Aggregate across `N`:
+* `large_tier2_pr_count = N` (distinct changes after deletion filtering and copy folding); `folded_duplicate_pr_count = number of qualifying PRs removed by copy folding`.
 * `zero_comment_approval_rate = round(zero_comment_count / N, 3)`
 * `fast_uncommented_approval_rate = round(fast_uncommented_count / N, 3)`
 * `median_last_push_to_approval_min = round(float(statistics.median(latencies)), 1) if latencies else None`
@@ -394,6 +402,7 @@ item.pop("contents_url", None)
               "status",
               "basis",
               "large_tier2_pr_count",
+              "folded_duplicate_pr_count",
               "zero_comment_approval_rate",
               "fast_uncommented_approval_rate",
               "median_last_push_to_approval_min",
@@ -412,6 +421,7 @@ item.pop("contents_url", None)
                             },
               "status": { "const": "REPORTED" },
               "large_tier2_pr_count": { "type": "integer", "minimum": 3 },
+              "folded_duplicate_pr_count": { "type": "integer", "minimum": 0 },
               "zero_comment_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "fast_uncommented_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "median_last_push_to_approval_min": {
@@ -436,10 +446,12 @@ item.pop("contents_url", None)
 
 ```
 
+The summary's `generated_at_utc` is the UTC time at which the summary is built after the scan, not the scan's start time. The contributor-window length remains anchored to `ScanResult.scanned_at`, together with the metric and privacy cutoffs.
+
 #### B. `src/firmsafe/verify_export.py` (100% Stdlib Only)
 
 * Export explicit module-level `frozenset` constants (`ROOT_KEYS`, `PRIVACY_POLICY_KEYS`, `REPO_OVERVIEW_KEYS`, `SUPPRESSED_MODULE_KEYS`, `REPORTED_MODULE_KEYS`, `MODULE_BASES`) so `test_verify_and_cli.py` can assert exact parity against `schemas/firmsafe-summary.schema.json`.
-* Validate every type, numeric floor (`min_contributors_k >= 3`, `min_large_prs_n >= 3`, `large_tier2_pr_count >= 3`, boolean checks rejecting `isinstance(x, bool)` on integer fields since `bool` subclasses `int` in Python!), enum value, and `module_path` structural constraint.
+* Validate every type, numeric floor (`min_contributors_k >= 3`, `min_large_prs_n >= 3`, `large_tier2_pr_count >= 3`, `folded_duplicate_pr_count >= 0`, boolean checks rejecting `isinstance(x, bool)` on integer fields since `bool` subclasses `int` in Python!), enum value, and `module_path` structural constraint. A `folded_duplicate_pr_count` on a suppressed module fails the exact-key check.
 * Recursively scan every string key and string value in the raw parsed JSON tree BEFORE or DURING structural validation against:
 * `RULE_CONTROL_CHAR`: `\r` or `\n`
 * `RULE_FORBIDDEN_EMAIL`: `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`
@@ -473,7 +485,7 @@ if __name__ == "__main__":
 * **`escape_md_cell(value: str) -> str`:** Replace `\` with `\\`, `|` with `\|`, a backtick with `` `\` ``, `<` with `&lt;`, `>` with `&gt;`, and strip `\r`/`\n` so arbitrary repository directory names can never break Markdown tables or inject HTML.
 * **`firmsafe-report.md` Sections:**
 1. **Run Metadata & Privacy Notice:** Window days, policy mode, analyzed PR counts, and exact disclosure: *"GitHub login strings and commit hashes were processed transiently in volatile memory using a per-run random 256-bit HMAC key discarded at exit. Zero personal data or source code diffs are persisted in this artifact; metrics are suppressed wherever fewer than 3 distinct human contributors (180d) or fewer than 3 large Tier-2 PRs (`window_days`) exist, supporting EU Works-Council (`BetrVG § 87(1)(6)`) co-determination requirements."*
-2. **Tier-2 Module Review-Compression Table** (using `escape_md_cell(m.module_path)`).
+2. **Tier-2 Module Review-Compression Table** (using `escape_md_cell(m.module_path)`). Include `Large Tier 2 PRs` (distinct changes), `Copied PRs folded`, and the four review metrics. Suppressed rows keep no numeric cells. Below the table, explain the deletion-dominated boundary, copy folding, earliest-PR evidence and that rates use distinct changes as their denominator.
 3. **Dual SOC 2 Governance Crosswalk Table:** Two explicit columns—**`Active 2017/2022 AICPA SOC 2 (CC8.1 Change Management)`** and **`AICPA Proposed 2027 TSC Exposure Draft (Released Oct 28, 2026 — Subject to Final Approval: CC7.1–CC7.3 Change Management & CC8.1 Third-Party/AI Component Risk)`**.
 4. **Operational Next Step:** Recommends a 30-minute voluntary pair **AI-Outage Blackout Drill** (logging runbook gaps only) for any module marked `HIGH_REVIEW_COMPRESSION`.
 
@@ -516,7 +528,8 @@ if __name__ == "__main__":
 
 
 3. **`tests/test_metrics.py`:**
-* **Dual Suppression:** Verifies `k=2, N=5` emits `SUPPRESSED_K_ANONYMITY` with zero numbers, and `k=4, N=2` emits `SUPPRESSED_LOW_SAMPLE` with zero numbers.
+* **Dual Suppression:** Verifies `k=2, N=5` emits `SUPPRESSED_K_ANONYMITY` with zero numbers, and `k=4, N=2` emits `SUPPRESSED_LOW_SAMPLE` with zero numbers. Copy folding can itself reduce a sample below `N`; a suppressed module then publishes neither its change count nor its folded-copy count.
+* **Change eligibility and copy folding:** Verifies the deletion-dominated boundary (zero additions, exactly 1%, and just above 1%), exact-statistic copies across different authors, same-author nested change sets, transitive copy groups, earliest-PR review evidence, input-order independence, and that same paths with different statistics and authors do not fold. A reported module publishes its folded-copy count; a suppressed one does not.
 * **Rebase vs. Rubber-Stamp Fixtures:**
 * *Fixture A (Post-open pure rebase):* PR opened `09:00` (`authored_at=08:55`), rebased at `13:00` (`committed_at=13:00`, `authored_at=08:55`), approved `13:01` with 0 comments → `latency_min == 241.0` (not flagged as `<3m` fast approval) and `has_post_review_commit == False` even if a comment occurred at `11:00`.
 * *Fixture B (Friday local commit, Monday open & cold rubber stamp):* `authored_at=Fri 17:00`, `pr.created_at=Mon 09:00`, `t_approval=Mon 09:01` → `latency_min == 1.0` (flagged as fast uncommented approval).

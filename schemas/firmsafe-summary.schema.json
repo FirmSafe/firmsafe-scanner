@@ -75,6 +75,7 @@
               "status",
               "basis",
               "large_tier2_pr_count",
+              "folded_duplicate_pr_count",
               "zero_comment_approval_rate",
               "fast_uncommented_approval_rate",
               "median_last_push_to_approval_min",
@@ -91,6 +92,7 @@
               "basis": { "enum": ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"] },
               "status": { "const": "REPORTED" },
               "large_tier2_pr_count": { "type": "integer", "minimum": 3 },
+              "folded_duplicate_pr_count": { "type": "integer", "minimum": 0 },
               "zero_comment_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "fast_uncommented_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "median_last_push_to_approval_min": {

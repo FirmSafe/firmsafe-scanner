@@ -43,6 +43,7 @@ def valid_export() -> dict:
                 "status": "REPORTED",
                 "basis": "COGNITIVE_MD",
                 "large_tier2_pr_count": 9,
+                "folded_duplicate_pr_count": 4,
                 "zero_comment_approval_rate": 0.444,
                 "fast_uncommented_approval_rate": 0.222,
                 "median_last_push_to_approval_min": 4.2,
@@ -145,6 +146,10 @@ def test_verifier_key_sets_match_the_json_schema():
         assert set(shape["properties"]["basis"]["enum"]) == ve.MODULE_BASES
         assert shape["properties"]["basis"]["enum"] == ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"]
     assert set(reported["properties"]["risk_flag"]["enum"]) == ve.RISK_FLAGS
+    assert reported["properties"]["large_tier2_pr_count"]["minimum"] == 3
+    folded = reported["properties"]["folded_duplicate_pr_count"]
+    assert folded["type"] == "integer" and folded["minimum"] == 0
+    assert "folded_duplicate_pr_count" not in suppressed["properties"]
     assert set(properties["policy_mode"]["enum"]) == {"explicit", "heuristic"}
     assert ve.MODULE_PATH_PATTERN.pattern == reported["properties"]["module_path"]["pattern"]
 
@@ -178,6 +183,7 @@ def test_heuristic_export_with_no_modules_and_null_median_passes(tmp_path, capsy
             "status": "REPORTED",
             "basis": "KEYWORD",
             "large_tier2_pr_count": 3,
+            "folded_duplicate_pr_count": 0,
             "zero_comment_approval_rate": 0,
             "fast_uncommented_approval_rate": 1,
             "median_last_push_to_approval_min": None,
@@ -348,12 +354,17 @@ def test_unlink_failure_still_fails(tmp_path, capsys, monkeypatch):
         (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", 2), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].large_tier2_pr_count"),
         (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", 3.0), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].large_tier2_pr_count"),
         (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", False), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].large_tier2_pr_count"),
+        (lambda d: d["tier_2_modules"][0].pop("folded_duplicate_pr_count"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", -1), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", True), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", 4.0), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
         (lambda d: d["tier_2_modules"][0].__setitem__("zero_comment_approval_rate", 1.5), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].zero_comment_approval_rate"),
         (lambda d: d["tier_2_modules"][0].__setitem__("zero_comment_approval_rate", "0.444"), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].zero_comment_approval_rate"),
         (lambda d: d["tier_2_modules"][0].__setitem__("median_last_push_to_approval_min", -0.5), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].median_last_push_to_approval_min"),
         (lambda d: d["tier_2_modules"][0].__setitem__("median_last_push_to_approval_min", "4.2"), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].median_last_push_to_approval_min"),
         (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", "HIGH"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].risk_flag"),
         (lambda d: d["tier_2_modules"][1].__setitem__("median_last_push_to_approval_min", None), "RULE_SCHEMA_KEYS", "$.tier_2_modules[1].median_last_push_to_approval_min"),
+        (lambda d: d["tier_2_modules"][2].__setitem__("folded_duplicate_pr_count", 2), "RULE_SCHEMA_KEYS", "$.tier_2_modules[2].folded_duplicate_pr_count"),
         (lambda d: d["tier_2_modules"][1].pop("status"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[1].status"),
         (lambda d: d["tier_2_modules"][1].__setitem__("status", "SUPPRESSED"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[1].status"),
         (lambda d: d["tier_2_modules"].__setitem__(0, []), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0]"),
@@ -589,10 +600,11 @@ tiers:
 HEALTHY_BODY = "Please rename this function and add a test for the empty cart case."
 
 
-def healthy_pr(number: int, author: str, path: str = "services/billing/a.py") -> dict:
+def healthy_pr(number: int, author: str, path: str | None = None) -> dict:
     """A large billing pull request with comments, a considered approval and no pairing."""
     from datetime import timedelta
 
+    path = path or f"services/billing/{number}/a.py"
     merged = NOW - timedelta(days=number)
     return api_pr(
         number,
@@ -617,9 +629,10 @@ def healthy_pr(number: int, author: str, path: str = "services/billing/a.py") ->
     )
 
 
-def rubber_stamp_pr(number: int, author: str, path: str = "services/billing/a.py") -> dict:
+def rubber_stamp_pr(number: int, author: str, path: str | None = None) -> dict:
     from datetime import timedelta
 
+    path = path or f"services/billing/{number}/a.py"
     merged = NOW - timedelta(days=number)
     return api_pr(
         number,
@@ -678,6 +691,8 @@ def test_markdown_shows_the_basis_next_to_the_path_and_explains_it():
     summary = valid_export()
     text = report.render_markdown(summary)
     assert "| services/billing | COGNITIVE.md | Reported |" in text
+    assert "| 9 | 4 | 44.4% |" in text
+    assert "Copied PRs folded" in text
     assert "| services/payments/ledger | CODEOWNERS |" in text
     assert "| db | File tree |" in text
     for label in ("COGNITIVE.md", "CODEOWNERS", "Branch rule", "File tree", "Folder keyword"):
@@ -711,7 +726,7 @@ def test_markdown_escapes_module_paths_and_explains_an_empty_scan():
     assert "<script>" not in text and "| `tick` |" not in text
     for line in text.splitlines():
         if line.startswith("| services/a"):
-            assert line.count("|") - line.count("\\|") == 10  # 9 columns
+            assert line.count("|") - line.count("\\|") == 11  # 10 columns
     render_empty = report.render_markdown({**summary, "tier_2_modules": []})
     assert "No Tier 2 module was touched" in render_empty and "no drill is required" in render_empty
 
@@ -727,7 +742,7 @@ def test_build_summary_produces_an_export_that_verifies(fake_github, monkeypatch
     policy = load_policy(tmp_path / "COGNITIVE.md")
     result = GitHubClient(base_url="https://api.example.test", token="t0k").scan("acme/shop", policy, now=NOW)
     reports = compute_module_reports(result.records, result.policy, result.metrics_cutoff, result.privacy_cutoff)
-    summary = report.build_summary(result, reports)
+    summary = report.build_summary(result, reports, generated_at=NOW)
     assert set(summary) == ve.ROOT_KEYS
     assert summary["generated_at_utc"] == "2026-10-05T12:00:00Z"
     assert summary["window_days"] == 90 and summary["policy_mode"] == "explicit"
@@ -738,6 +753,7 @@ def test_build_summary_produces_an_export_that_verifies(fake_github, monkeypatch
             "status": "REPORTED",
             "basis": "COGNITIVE_MD",
             "large_tier2_pr_count": 3,
+            "folded_duplicate_pr_count": 0,
             "zero_comment_approval_rate": 0.0,
             "fast_uncommented_approval_rate": 0.0,
             "median_last_push_to_approval_min": None,  # no commit precedes the approvals in the fixture
@@ -777,6 +793,8 @@ def test_scan_exit_0_writes_verified_json_and_markdown(tmp_path, fake_github, mo
     assert row.endswith("| High review compression |")
     payload = json.loads(summary.read_text())
     assert payload["window_days"] == 90 and payload["repo_overview"]["tier_2_merged_prs"] == 3
+    assert payload["tier_2_modules"][0]["folded_duplicate_pr_count"] == 0
+    assert "| 3 | 0 |" in text
 
 
 def test_scan_exit_1_only_with_fail_on_high_risk(tmp_path, fake_github, monkeypatch, capsys):
@@ -979,7 +997,7 @@ def test_days_override_and_policy_window(tmp_path, fake_github, monkeypatch, cap
 def test_markdown_escapes_real_module_paths(tmp_path, fake_github, monkeypatch, capsys):
     policy = POLICY_TEXT.replace('"services/billing/**"', '"services/a|b/**"\n      - "`tick`/**"')
     for index, author in enumerate(("a", "c", "d")):
-        fake_github.prs[index + 1] = healthy_pr(index + 1, author, "services/a|b/x.py")
+        fake_github.prs[index + 1] = healthy_pr(index + 1, author, f"services/a|b/{index}.py")
     code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, policy=policy)
     assert code == 0
     text = (tmp_path / "firmsafe-report.md").read_text()

@@ -73,7 +73,7 @@ def large_pr(
         author_token=author,
         is_bot_author=is_bot_author,
         labels=labels,
-        files=files or (large_file(f"{BILLING}/app.py"),),
+        files=files or (large_file(f"{BILLING}/{author}-app.py"),),
         reviews=reviews,
         inline_comments=inline_comments,
         commits=commits if commits is not None else (make_commit(authored_at=created),),
@@ -218,8 +218,14 @@ def test_fixture_a_through_the_full_pipeline():
         rebased_pr(comment_at=utc("2026-10-05T11:00:00")),
     ]
     # three distinct humans: author, reviewer and a third commenter
+    prs = [
+        dataclasses.replace(pr, files=(large_file(f"{BILLING}/rebased-{index}.py"),))
+        for index, pr in enumerate(prs)
+    ]
     third = dataclasses.replace(
-        prs[2], inline_comments=(make_comment("tok-c", utc("2026-10-05T10:00:00")),)
+        prs[2],
+        files=(large_file(f"{BILLING}/third-app.py"),),
+        inline_comments=(make_comment("tok-c", utc("2026-10-05T10:00:00")),),
     )
     report = reports([prs[0], prs[1], third])[BILLING]
     assert report.status == "REPORTED"
@@ -237,7 +243,7 @@ def monday_rubber_stamp(author: str = "tok-a") -> PullRequestRecord:
         created_at=utc("2026-10-05T09:00:00"),
         merged_at=utc("2026-10-05T09:05:00"),
         author_token=author,
-        files=(large_file(f"{BILLING}/app.py"),),
+        files=(large_file(f"{BILLING}/{author}-app.py"),),
         commits=(make_commit(authored_at=utc("2026-10-02T17:00:00")),),
         reviews=(make_review("tok-b", utc("2026-10-05T09:01:00")),),
     )
@@ -330,6 +336,105 @@ def test_no_commit_before_the_approval_leaves_latency_undefined():
     assert result.is_fast_uncommented is False
 
 
+# --- Copies of one change and deletion-dominated changes -------------------
+
+
+def ported_pr(
+    created_at: datetime,
+    author: str,
+    path: str = "",
+    files: tuple | None = None,
+    reviews: tuple = (),
+) -> PullRequestRecord:
+    merged_at = created_at + timedelta(hours=2)
+    return large_pr(
+        author=author,
+        created_at=created_at,
+        merged_at=merged_at,
+        files=files or (large_file(path),),
+        reviews=reviews,
+    )
+
+
+def test_exact_copies_fold_across_authors_and_keep_the_earliest_review_evidence():
+    copied_files = (large_file(f"{BILLING}/ported.py"),)
+    # The earlier copy has no approval; a later uncommented approval must not
+    # turn this one logical change into a zero-comment approval.
+    prs = [
+        ported_pr(NOW - timedelta(days=10), "tok-a", files=copied_files),
+        ported_pr(NOW - timedelta(days=9), "tok-c", files=copied_files),
+        ported_pr(NOW - timedelta(days=5), "tok-d", path=f"{BILLING}/first.py"),
+        ported_pr(NOW - timedelta(days=4), "tok-e", path=f"{BILLING}/second.py"),
+    ]
+    prs[1:] = [
+        dataclasses.replace(pr, reviews=(make_review("tok-b", pr.created_at + timedelta(minutes=30)),))
+        for pr in prs[1:]
+    ]
+    report = reports(prs)[BILLING]
+    assert report.status == "REPORTED"
+    assert report.large_tier2_pr_count == 3
+    assert report.folded_duplicate_pr_count == 1
+    assert report.zero_comment_approval_rate == pytest.approx(0.667)
+    assert reports(list(reversed(prs)))[BILLING] == report
+
+
+def test_same_author_nested_change_sets_fold_despite_branch_specific_differences():
+    shared = large_file(f"{BILLING}/shared.py")
+    extra = large_file(f"{BILLING}/extra.py", 100)
+    nested = (
+        (shared,),
+        (shared, extra),
+        (shared, extra, large_file(f"{BILLING}/branch-only.py", 100)),
+    )
+    prs = [
+        ported_pr(NOW - timedelta(days=20 - index), "tok-a", files=files)
+        for index, files in enumerate(nested)
+    ]
+    prs += [
+        ported_pr(NOW - timedelta(days=5), "tok-a", path=f"{BILLING}/first.py"),
+        ported_pr(NOW - timedelta(days=4), "tok-a", path=f"{BILLING}/second.py"),
+    ]
+    prs = [
+        dataclasses.replace(
+            pr,
+            reviews=(make_review("tok-b", pr.created_at + timedelta(minutes=30)),),
+            inline_comments=(make_comment("tok-c", pr.created_at + timedelta(minutes=20)),),
+        )
+        for pr in prs
+    ]
+    report = reports(prs)[BILLING]
+    assert report.status == "REPORTED"
+    assert report.large_tier2_pr_count == 3
+    assert report.folded_duplicate_pr_count == 2
+
+
+def test_same_paths_and_different_authors_do_not_fold_without_exact_statistics():
+    files = (
+        make_file(f"{BILLING}/same.py", 100, 200),
+        make_file(f"{BILLING}/same.py", 200, 100),
+        make_file(f"{BILLING}/same.py", 150, 150),
+    )
+    prs = [
+        large_pr(author=author, files=(file,))
+        for author, file in zip(("tok-a", "tok-c", "tok-d"), files)
+    ]
+    report = reports(prs)[BILLING]
+    assert report.status == "REPORTED"
+    assert report.large_tier2_pr_count == 3
+    assert report.folded_duplicate_pr_count == 0
+
+
+def test_suppressed_modules_do_not_publish_how_many_copies_were_folded():
+    copied_files = (large_file(f"{BILLING}/migration.py"),)
+    prs = [
+        ported_pr(NOW - timedelta(days=10 - index), author, files=copied_files)
+        for index, author in enumerate(("tok-a", "tok-c", "tok-d"))
+    ]
+    report = reports(prs)[BILLING]
+    assert report.status == "SUPPRESSED_LOW_SAMPLE"
+    assert only_module_and_status(report) == with_basis("SUPPRESSED_LOW_SAMPLE")
+
+
 # --- Dual suppression --------------------------------------------------------
 
 
@@ -377,6 +482,36 @@ def test_n_below_three_suppresses_even_with_many_contributors():
     assert only_module_and_status(report) == with_basis("SUPPRESSED_LOW_SAMPLE")
 
 
+@pytest.mark.parametrize(
+    "additions, deletions, expected",
+    [
+        (0, 200, False),  # deletion only
+        (1, 199, False),  # a mechanical one-line edit in a removal
+        (2, 200, False),  # exactly one added line per 100 deleted lines
+        (2, 199, True),  # just above the deletion-dominated boundary
+        (0, 0, False),  # not large
+    ],
+)
+def test_deletion_dominated_changes_are_not_large(additions, deletions, expected):
+    from firmsafe.metrics import _is_large
+
+    files = (make_file(f"{BILLING}/gateway.py", additions, deletions),)
+    assert _is_large(files, POLICY) is expected
+
+
+def test_deletion_dominated_pull_requests_do_not_reach_the_sample():
+    prs = [
+        large_pr(
+            author=author,
+            files=(make_file(f"{BILLING}/gateway-{index}.py", additions=1, deletions=1000),),
+        )
+        for index, author in enumerate(("tok-a", "tok-c", "tok-d"))
+    ]
+    report = reports(prs)[BILLING]
+    assert report.status == "SUPPRESSED_LOW_SAMPLE"
+    assert only_module_and_status(report) == with_basis("SUPPRESSED_LOW_SAMPLE")
+
+
 def test_small_pull_requests_do_not_count_toward_n():
     prs = [
         large_pr(author="tok-a", files=(make_file(f"{BILLING}/app.py", 50, 50),)),
@@ -412,7 +547,13 @@ def test_contributor_window_is_wider_than_the_metrics_window():
         created_at=NOW - timedelta(days=120, hours=2),
         merged_at=NOW - timedelta(days=120),
     )
-    prs.append(large_pr(author="tok-z", merged_at=NOW - timedelta(days=3)))
+    prs.append(
+        large_pr(
+            author="tok-z",
+            files=(large_file(f"{BILLING}/new-app.py"),),
+            merged_at=NOW - timedelta(days=3),
+        )
+    )
     reported = reports(prs)[BILLING]
     assert reported.status == "REPORTED"
     assert reported.large_tier2_pr_count == 3
@@ -462,6 +603,7 @@ def test_reported_module_carries_every_metric():
         module_path=BILLING,
         status="REPORTED",
         large_tier2_pr_count=3,
+        folded_duplicate_pr_count=0,
         zero_comment_approval_rate=0.0,
         fast_uncommented_approval_rate=0.0,
         median_last_push_to_approval_min=90.0,
@@ -622,7 +764,7 @@ def test_heuristic_mode_buckets_the_keyword_directory():
     prs = [
         large_pr(
             author=author,
-            files=(large_file("services/billing/stripe/charge.py"),),
+            files=(large_file(f"services/billing/{author}/charge.py"),),
             reviews=(make_review("tok-b", NOW - timedelta(minutes=30)),),
             inline_comments=(make_comment("tok-b", NOW - timedelta(minutes=20)),),
         )
