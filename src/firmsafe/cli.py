@@ -137,6 +137,11 @@ def _fail_config(message: str) -> int:
     return EXIT_CONFIG_ERROR
 
 
+def _warn(message: str) -> None:
+    """Show a warning from the scan while it runs, such as one about its size."""
+    print(f"[FIRMSAFE-QUOTA] {message}", file=sys.stderr, flush=True)
+
+
 def _cmd_init_policy(args: argparse.Namespace) -> int:
     target = Path(args.output)
     if target.exists() and not args.force:
@@ -184,7 +189,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     except PolicyConfigError as error:
         return _fail_config(str(error))
     try:
-        result = client.scan(repo, policy)
+        result = client.scan(repo, policy, warn=_warn)
     except PolicyConfigError as error:
         return _fail_config(str(error))
     except ApiBudgetError as error:

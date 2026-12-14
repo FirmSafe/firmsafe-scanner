@@ -665,6 +665,123 @@ def test_author_and_bot_reviews_do_not_count_as_substantive_feedback():
     assert result.has_post_review_commit is False
 
 
+# --- Comments in the pull request conversation --------------------------------
+
+
+def approved_without_inline_comments() -> PullRequestRecord:
+    """A large pull request with one approval from another person and no inline comment."""
+    return large_pr(
+        merged_at=utc("2026-10-05T11:00:00"),
+        created_at=utc("2026-10-05T10:00:00"),
+        reviews=(make_review("tok-b", utc("2026-10-05T10:50:00")),),
+        commits=(make_commit(authored_at=utc("2026-10-05T10:10:00")),),
+    )
+
+
+def test_a_comment_in_the_conversation_counts_as_feedback():
+    bare = approved_without_inline_comments()
+    result = assess_pull_request(bare, POLICY)
+    assert result.is_zero_comment is True
+    with_comment = dataclasses.replace(
+        bare, conversation_comments=(make_comment("tok-c", utc("2026-10-05T10:20:00")),)
+    )
+    result = assess_pull_request(with_comment, POLICY)
+    assert result.is_zero_comment is False and result.is_fast_uncommented is False
+    assert result.latency_min == 40.0  # the approval itself is still measured
+
+
+def test_comments_by_the_author_or_a_bot_in_the_conversation_do_not_count():
+    bare = approved_without_inline_comments()
+    own = dataclasses.replace(
+        bare, conversation_comments=(make_comment("tok-a", utc("2026-10-05T10:20:00")),)
+    )
+    bot = dataclasses.replace(
+        bare, conversation_comments=(make_comment("tok-bot", utc("2026-10-05T10:20:00"), is_bot=True),)
+    )
+    both = dataclasses.replace(
+        bare,
+        conversation_comments=(
+            make_comment("tok-a", utc("2026-10-05T10:20:00")),
+            make_comment("tok-bot", utc("2026-10-05T10:21:00"), is_bot=True),
+        ),
+    )
+    for pr in (own, bot, both):
+        assert assess_pull_request(pr, POLICY).is_zero_comment is True
+
+
+def test_a_commit_after_a_conversation_comment_is_review_rework():
+    pr = make_pr(
+        created_at=utc("2026-10-05T09:00:00"),
+        merged_at=utc("2026-10-05T12:00:00"),
+        author_token="tok-a",
+        files=(large_file(f"{BILLING}/app.py"),),
+        commits=(
+            make_commit(authored_at=utc("2026-10-05T09:30:00")),
+            make_commit(authored_at=utc("2026-10-05T10:30:00")),
+        ),
+        reviews=(make_review("tok-b", utc("2026-10-05T11:00:00")),),
+        conversation_comments=(make_comment("tok-c", utc("2026-10-05T10:00:00")),),
+    )
+    assert assess_pull_request(pr, POLICY).has_post_review_commit is True
+    # A comment in the conversation after the last ordinary commit is not rework.
+    late = dataclasses.replace(
+        pr, conversation_comments=(make_comment("tok-c", utc("2026-10-05T10:45:00")),)
+    )
+    assert assess_pull_request(late, POLICY).has_post_review_commit is False
+
+
+def test_conversation_comments_change_the_rate_of_a_module():
+    def three(conversation: bool) -> list[PullRequestRecord]:
+        prs = []
+        for index, author in enumerate(("tok-a", "tok-c", "tok-d")):
+            pr = approved_without_inline_comments()
+            pr = dataclasses.replace(pr, author_token=author, files=(large_file(f"{BILLING}/{index}.py"),))
+            if conversation:
+                pr = dataclasses.replace(
+                    pr, conversation_comments=(make_comment(f"tok-r{index}", utc("2026-10-05T10:20:00")),)
+                )
+            prs.append(pr)
+        return prs
+
+    without = reports(three(conversation=False))[BILLING]
+    with_ = reports(three(conversation=True))[BILLING]
+    assert without.zero_comment_approval_rate == 1.0 and without.risk_flag == "HIGH_REVIEW_COMPRESSION"
+    assert with_.zero_comment_approval_rate == 0.0
+    assert with_.post_first_review_commit_ratio == 0.0  # the comments came after the only commit
+
+
+def test_people_who_only_comment_in_the_conversation_count_as_contributors():
+    prs = []
+    for index in range(3):
+        pr = dataclasses.replace(
+            approved_without_inline_comments(),
+            files=(large_file(f"{BILLING}/{index}.py"),),
+        )
+        prs.append(pr)
+    # One author and one reviewer: fewer than three people, so the module is suppressed.
+    assert reports(prs)[BILLING].status == "SUPPRESSED_K_ANONYMITY"
+    commented = [
+        dataclasses.replace(pr, conversation_comments=(make_comment(f"tok-c{index}", utc("2026-10-05T10:20:00")),))
+        for index, pr in enumerate(prs)
+    ]
+    assert reports(commented)[BILLING].status == "REPORTED"
+
+
+def test_a_record_must_state_its_conversation_comments():
+    fields = {field.name for field in dataclasses.fields(PullRequestRecord)}
+    assert "conversation_comments" in fields
+    with pytest.raises(TypeError):
+        large_pr().__class__(  # every other field given, the conversation left out
+            **{
+                field.name: getattr(large_pr(), field.name)
+                for field in dataclasses.fields(PullRequestRecord)
+                if field.name != "conversation_comments"
+            }
+        )
+    with pytest.raises(ValueError, match="conversation_comments must be a tuple"):
+        dataclasses.replace(large_pr(), conversation_comments=[])
+
+
 def test_paired_pull_requests_are_exempt():
     pr = monday_rubber_stamp()
     bare = assess_pull_request(pr, POLICY)

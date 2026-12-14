@@ -94,6 +94,7 @@ def make_pr(
     reviews: tuple[ReviewEvent, ...] = (),
     inline_comments: tuple[CommentEvent, ...] = (),
     commits: tuple[CommitEvent, ...] = (),
+    conversation_comments: tuple[CommentEvent, ...] = (),
 ) -> PullRequestRecord:
     """Build one merged pull request. Tokens stand in for pseudonymized logins."""
     return PullRequestRecord(
@@ -106,4 +107,5 @@ def make_pr(
         reviews=reviews,
         inline_comments=inline_comments,
         commits=commits,
+        conversation_comments=conversation_comments,
     )

@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -72,6 +72,7 @@ def api_pr(
     comments=None,
     commits=None,
     labels: tuple[str, ...] = (),
+    issue_comments=None,
 ) -> dict:
     merged_at = NOW - timedelta(hours=1) if merged is None else merged
     return {
@@ -84,7 +85,19 @@ def api_pr(
         "files": [{"filename": "docs/readme.md", "additions": 1, "deletions": 0}] if files is None else files,
         "reviews": [] if reviews is None else reviews,
         "comments": [] if comments is None else comments,
+        # Comments in the conversation, served by the issue endpoint.
+        "issue_comments": [] if issue_comments is None else issue_comments,
         "commits": [] if commits is None else commits,
+    }
+
+
+def issue_comment(author: str = "erin", kind: str = "User", when=None, body: str = "Can you explain the retry rule here?") -> dict:
+    """A comment in the conversation of a pull request, as the issue endpoint returns it."""
+    return {
+        "user": {"login": author, "type": kind},
+        "created_at": iso(NOW - timedelta(hours=3) if when is None else when),
+        "updated_at": iso(NOW - timedelta(hours=3) if when is None else when),
+        "body": body,
     }
 
 
@@ -105,9 +118,11 @@ def unmerged(number: int, author: str = "alice") -> dict:
 
 
 class FakeResponse:
-    def __init__(self, payload, url: str, link: str = "", landed: str | None = None) -> None:
+    def __init__(self, payload, url: str, link: str = "", landed: str | None = None, headers=None) -> None:
         self._body = json.dumps(payload).encode("utf-8")
-        self.headers = {"Link": link} if link else {}
+        self.headers = dict(headers or {})
+        if link:
+            self.headers["Link"] = link
         self._url = landed or url
         self.status = 200
 
@@ -135,20 +150,34 @@ class FakeResponse:
 class FakeGitHub:
     """Answers the exact URLs the client builds; records every call."""
 
-    def __init__(self, prs: list[dict], remaining: int = 5000, page_size: int = 100) -> None:
+    # A full hour of GitHub's quota for the endpoints a scan uses.
+    FULL_QUOTA = {
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "5000",
+        "x-ratelimit-reset": str(int((NOW + timedelta(minutes=30)).timestamp())),
+    }
+
+    def __init__(self, prs: list[dict], page_size: int = 100) -> None:
         self.prs = {pr["number"]: pr for pr in prs}
-        self.remaining = remaining
         self.page_size = page_size
         self.calls: list[tuple[str, dict]] = []
         self.fail: dict[str, int] = {}
         self.land_on_other_host: set[str] = set()
         self.next_link_override: str | None = None
         self.raw_body: str | None = None
+        # The quota headers of every response, named as GitHub sends them.
+        self.quota_headers: dict[str, str] = dict(self.FULL_QUOTA)
+        # True makes every answer report one request fewer, as GitHub does.
+        self.count_quota = False
         # No-setup discovery: None means the endpoint answers 404.
         self.repository: dict | None = None
         self.branch_rules: list | None = None
         self.tree: dict | None = None
         self.contents: dict[str, dict] = {}
+
+    def set_quota(self, remaining: int, limit: int = 5000) -> None:
+        self.quota_headers["x-ratelimit-limit"] = str(limit)
+        self.quota_headers["x-ratelimit-remaining"] = str(remaining)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> "FakeGitHub":
         def opened(opener, request, data=None, timeout=None):
@@ -173,18 +202,30 @@ class FakeGitHub:
             if needle in path:
                 raise urllib.error.HTTPError(url, code, "error", {}, None)
         landed = "https://evil.example" + path if path in self.land_on_other_host else None
+        headers = dict(self.quota_headers)
+        if self.count_quota:
+            headers["x-ratelimit-remaining"] = str(int(headers["x-ratelimit-remaining"]) - len(self.calls))
+        if path == "/probe":
+            # An empty answer for tests that need one request of any kind.
+            return FakeResponse([], url, landed=landed, headers=headers)
         if path == "/rate_limit":
-            return FakeResponse({"resources": {"core": {"remaining": self.remaining}}}, url, landed=landed)
+            # The endpoint exists for tests of a stray request only; a scan must never call it.
+            return FakeResponse({"resources": {"core": {"remaining": 1}}}, url, landed=landed, headers=headers)
         prefix = "/repos/acme/shop"
         if path == prefix:
-            return self._found(self.repository, url)
+            return self._found(self.repository, url, headers)
         special = re.fullmatch(re.escape(prefix) + r"/(rules/branches|git/trees)/([^/]+)", path)
         if special:
             payload = self.branch_rules if special.group(1) == "rules/branches" else self.tree
-            return self._found(payload, url)
+            return self._found(payload, url, headers)
         contents = re.fullmatch(re.escape(prefix) + r"/contents/(.+)", path)
         if contents:
-            return self._found(self.contents.get(urllib.parse.unquote(contents.group(1))), url)
+            return self._found(self.contents.get(urllib.parse.unquote(contents.group(1))), url, headers)
+        conversation = re.fullmatch(r"/repos/([^/]+)/([^/]+)/issues/(\d+)/comments", path)
+        if conversation:
+            assert conversation.group(1, 2) == ("acme", "shop")
+            assert urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["per_page"] == ["100"]
+            return FakeResponse(self.prs[int(conversation.group(3))]["issue_comments"], url, headers=headers)
         match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/pulls(?:/(\d+)/([a-z]+))?", path)
         assert match, f"unexpected URL {url}"
         owner, repo, number, resource = match.groups()
@@ -202,18 +243,18 @@ class FakeGitHub:
                 link = self.next_link_override
             elif page * self.page_size < len(items):
                 link = f'<{self._page_url(url, page + 1)}>; rel="next"'
-            return FakeResponse(chunk, url, link)
+            return FakeResponse(chunk, url, link, headers=headers)
         data = self.prs[int(number)][resource]
-        response = FakeResponse(data, url, landed=landed)
+        response = FakeResponse(data, url, landed=landed, headers=headers)
         if self.raw_body is not None and resource == "files":
             response._body = self.raw_body.encode("utf-8")
         return response
 
     @staticmethod
-    def _found(payload, url: str):
+    def _found(payload, url: str, headers=None):
         if payload is None:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        return FakeResponse(payload, url)
+        return FakeResponse(payload, url, headers=headers)
 
     @staticmethod
     def _page_url(url: str, page: int) -> str:
@@ -235,40 +276,88 @@ def make_client(**kwargs) -> GitHubClient:
     return GitHubClient(**settings)
 
 
-# --- Preflight and budget ----------------------------------------------------
+def one_request(scanner: GitHubClient):
+    """Make one request through the whole request path of the client.
+
+    The tests on failures and time limits need one request and nothing else.
+    Any path on the API host serves here.
+    """
+    return scanner._get_page("https://api.example.test/probe")
 
 
-def test_rate_limit_preflight_aborts_when_quota_is_low(github):
-    github.remaining = 10
+# --- Quota check and budget --------------------------------------------------
+
+
+def test_scan_aborts_when_the_endpoints_in_use_report_too_little_quota(github):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    github.set_quota(10)
     scanner = make_client()
     with pytest.raises(ApiBudgetError, match=r"Insufficient GitHub API quota remaining \(10 < 50\)"):
-        scanner.check_rate_limit()
+        scanner.scan("acme/shop", POLICY, now=NOW)
+    # The listing is the only request: no file, review, comment or commit was fetched.
     assert scanner.requests_used == 1
-    assert github.calls_to("/rate_limit") == ["/rate_limit"]
+    assert github.paths() == ["/repos/acme/shop/pulls"]
 
 
-def test_rate_limit_preflight_threshold_follows_the_budget(github):
-    github.remaining = 49
-    with pytest.raises(ApiBudgetError):
-        make_client().check_rate_limit()
-    github.remaining = 50
-    assert make_client().check_rate_limit() == 50
-    github.remaining = 5
-    assert make_client(max_api_requests=5).check_rate_limit() == 5
-    github.remaining = 4
-    with pytest.raises(ApiBudgetError, match=r"\(4 < 5\)"):
-        make_client(max_api_requests=5).check_rate_limit()
+def test_quota_threshold_follows_the_budget(github):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    github.set_quota(49)
+    with pytest.raises(ApiBudgetError, match=r"Insufficient GitHub API quota remaining \(49 < 50\)"):
+        make_client().scan("acme/shop", POLICY, now=NOW)
+    github.set_quota(50)
+    assert len(make_client().scan("acme/shop", POLICY, now=NOW).records) == 1
+    github.set_quota(5)
+    # A budget of 5 lowers the threshold to 5, so the scan starts and then stops at the budget.
+    with pytest.raises(ApiBudgetError, match="budget of 5 requests is exhausted"):
+        make_client(max_api_requests=5).scan("acme/shop", POLICY, now=NOW)
+    github.set_quota(4)
+    with pytest.raises(ApiBudgetError, match=r"Insufficient GitHub API quota remaining \(4 < 5\)"):
+        make_client(max_api_requests=5).scan("acme/shop", POLICY, now=NOW)
 
 
-@pytest.mark.parametrize("payload", [{}, {"resources": {}}, {"resources": {"core": {"remaining": "many"}}}])
-def test_unreadable_rate_limit_aborts(monkeypatch, payload):
-    def opened(request, timeout=None):
-        return FakeResponse(payload, request.full_url)
+def test_quota_comes_from_the_response_headers_of_the_scan_and_never_from_the_rate_limit_endpoint(github):
+    # The endpoint would answer 1 request left; the headers of the scan's own
+    # requests say the quota is full. GitHub documents the headers as the source
+    # to rely on, and the scan never asks the endpoint.
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    result = make_client().scan("acme/shop", POLICY, now=NOW)
+    assert len(result.records) == 1
+    assert "/rate_limit" not in github.paths()
+    assert make_client(max_api_requests=5).check_rate_limit() is None
 
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: opened(request))
-    with pytest.raises(ApiBudgetError, match="unreadable rate limit"):
-        make_client().check_rate_limit()
 
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "many"},
+        {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "10.5", "x-ratelimit-reset": "1797241876"},
+        {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "-1", "x-ratelimit-reset": "1797241876"},
+        {"x-ratelimit-limit": "5" * 20, "x-ratelimit-remaining": "4" * 20, "x-ratelimit-reset": "1797241876"},
+        {"x-ratelimit-limit": "5000\r\nx-injected: 1", "x-ratelimit-remaining": "10", "x-ratelimit-reset": "1"},
+        {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "10", "x-ratelimit-reset": None},
+    ],
+)
+def test_unusable_quota_headers_are_ignored_and_never_printed(github, headers):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    github.quota_headers = dict(headers)
+    scanner = make_client()
+    warnings = []
+    result = scanner.scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert len(result.records) == 1  # nothing is known about the quota, so nothing blocks the scan
+    assert scanner.rate_limit is None
+    assert warnings == []
+
+
+def test_the_quota_numbers_are_those_of_the_latest_response(github):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    github.count_quota = True  # like GitHub: every answer reports one request fewer
+    scanner = make_client()
+    result = scanner.scan("acme/shop", POLICY, now=NOW)
+    assert result.requests_used == 6
+    assert scanner.rate_limit == ingest_github.RateLimit(
+        5000, 4994, int(FakeGitHub.FULL_QUOTA["x-ratelimit-reset"])
+    )
 
 def test_request_budget_is_a_hard_cap(github):
     github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
@@ -321,7 +410,7 @@ def test_network_failure_aborts(monkeypatch):
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: urlopen(request))
     with pytest.raises(ApiBudgetError, match="could not be reached"):
-        make_client().check_rate_limit()
+        one_request(make_client())
 
 
 def test_unreadable_json_aborts(monkeypatch):
@@ -332,20 +421,20 @@ def test_unreadable_json_aborts(monkeypatch):
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: broken(request))
     with pytest.raises(ApiBudgetError, match="unreadable JSON"):
-        make_client().check_rate_limit()
+        one_request(make_client())
 
 
 def test_redirects_to_another_host_are_refused(github):
-    github.land_on_other_host = {"/rate_limit"}
+    github.land_on_other_host = {"/probe"}
     with pytest.raises(ApiBudgetError, match="another host"):
-        make_client().check_rate_limit()
+        one_request(make_client())
 
 
 @pytest.mark.parametrize(
     "link",
     [
         '<https://api.example.test/page\t2>; rel="next"',
-        '<https://api.example.test/rate_limit\r\nAuthorization: x>; rel="next"',
+        '<https://api.example.test/probe\r\nAuthorization: x>; rel="next"',
         '<https://api.example.test/a b>; rel="next"',
         '<https://api.example.test/\u2028>; rel="next"',
     ],
@@ -397,14 +486,14 @@ def test_client_opener_never_follows_redirects(monkeypatch):
     # Swap the transport for the fake one, keep every other handler of the client's opener.
     scanner._opener = urllib.request.build_opener(ingest_github.NoRedirect(), Redirecting())
     with pytest.raises(ApiBudgetError, match="HTTP 302") as caught:
-        scanner._open("http://api.example.test/rate_limit")
+        scanner._open("http://api.example.test/probe")
     assert SECRET not in str(caught.value)
-    assert served == ["http://api.example.test/rate_limit"]  # the target host was never contacted
+    assert served == ["http://api.example.test/probe"]  # the target host was never contacted
 
     # Proof the test is sensitive: urllib's default handler would have followed the redirect.
     default = urllib.request.build_opener(Redirecting())
     with pytest.raises(urllib.error.HTTPError):
-        default.open("http://api.example.test/rate_limit", timeout=1)
+        default.open("http://api.example.test/probe", timeout=1)
     assert served[-1] == "http://evil.example/steal"
 
 
@@ -443,7 +532,7 @@ def test_a_wait_capped_by_the_total_limit_reports_the_limit(monkeypatch, error):
     failing_open(monkeypatch, error)
     scanner = make_client(timeout_sec=15.0, total_timeout_sec=5.0)
     with pytest.raises(ApiBudgetError) as caught:
-        scanner.check_rate_limit()
+        one_request(scanner)
     assert str(caught.value) == SLOW
     assert SECRET not in str(caught.value)
     assert scanner.requests_used == 1
@@ -454,7 +543,7 @@ def test_a_plain_socket_timeout_before_the_body_reports_an_unreachable_api(monke
     # The socket timeout (15) is shorter than the total limit (30): the wait was capped by the socket timeout.
     failing_open(monkeypatch, TimeoutError("timed out"), clock, advance=15.0)
     with pytest.raises(ApiBudgetError) as caught:
-        make_client(timeout_sec=15.0, total_timeout_sec=30.0).check_rate_limit()
+        one_request(make_client(timeout_sec=15.0, total_timeout_sec=30.0))
     assert str(caught.value) == REACHED
 
 
@@ -462,7 +551,7 @@ def test_another_failure_during_a_capped_wait_reports_an_unreachable_api(monkeyp
     # The wait was capped by the limit, but a refused connection is not a timeout.
     failing_open(monkeypatch, urllib.error.URLError(ConnectionRefusedError("refused")))
     with pytest.raises(ApiBudgetError) as caught:
-        make_client(timeout_sec=15.0, total_timeout_sec=5.0).check_rate_limit()
+        one_request(make_client(timeout_sec=15.0, total_timeout_sec=5.0))
     assert str(caught.value) == REACHED
 
 
@@ -470,7 +559,7 @@ def test_any_failure_after_the_total_limit_has_passed_reports_the_limit(monkeypa
     clock = [0.0]
     failing_open(monkeypatch, urllib.error.URLError("connection reset"), clock, advance=31.0)
     with pytest.raises(ApiBudgetError) as caught:
-        make_client(timeout_sec=15.0, total_timeout_sec=30.0).check_rate_limit()
+        one_request(make_client(timeout_sec=15.0, total_timeout_sec=30.0))
     assert str(caught.value) == SLOW
 
 
@@ -507,7 +596,7 @@ def test_read_failures_abort(monkeypatch):
         urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: Unreadable({}, request.full_url)
     )
     with pytest.raises(ApiBudgetError, match="could not be read"):
-        make_client().check_rate_limit()
+        one_request(make_client())
 
 
 # --- Total time limit per request ---------------------------------------------
@@ -545,7 +634,7 @@ def serve(monkeypatch, response_factory):
     )
 
 
-def rate_limit_body() -> bytes:
+def probe_body() -> bytes:
     return json.dumps({"resources": {"core": {"remaining": 5000}}}).encode()
 
 
@@ -564,19 +653,19 @@ def test_a_response_arriving_a_few_bytes_at_a_time_is_cut_off(monkeypatch):
         calls.append(url)
         # Three bytes every two seconds: each read returns long before the 15 second socket timeout.
         response = DrippingResponse({}, url, clock, seconds_per_read=2.0, drip=3)
-        response._body = rate_limit_body()
+        response._body = probe_body()
         made.append(response)
         return response
 
     serve(monkeypatch, factory)
     scanner = make_client(timeout_sec=15.0, total_timeout_sec=30.0)
     with pytest.raises(ApiBudgetError) as caught:
-        scanner.check_rate_limit()
+        one_request(scanner)
     assert str(caught.value) == SLOW
     assert SECRET not in str(caught.value)
     # Aborted once the limit passed, and not retried: one request, none of it slept.
     assert scanner.requests_used == 1
-    assert calls == ["https://api.example.test/rate_limit"]
+    assert calls == ["https://api.example.test/probe"]
     # The body is 37 bytes and would take about 25 seconds; wait, that is inside the limit.
     assert made[0].reads > 1
 
@@ -589,13 +678,13 @@ def test_a_trickling_body_is_never_read_to_its_end(monkeypatch):
     def factory(url):
         # One byte a second. The 37 byte body would arrive after 37 seconds.
         response = DrippingResponse({}, url, clock, seconds_per_read=1.0, drip=1)
-        response._body = rate_limit_body()
+        response._body = probe_body()
         made.append(response)
         return response
 
     serve(monkeypatch, factory)
     with pytest.raises(ApiBudgetError, match="total time limit"):
-        make_client(total_timeout_sec=20.0).check_rate_limit()
+        one_request(make_client(total_timeout_sec=20.0))
     assert made[0].reads == 20  # the reads up to 20 seconds; the limit stopped the next one
     assert made[0]._body != b""
 
@@ -616,7 +705,7 @@ def test_the_total_time_limit_counts_from_the_start_of_the_request(monkeypatch):
 
     serve(monkeypatch, factory)
     with pytest.raises(ApiBudgetError) as caught:
-        make_client(total_timeout_sec=30.0).check_rate_limit()
+        one_request(make_client(total_timeout_sec=30.0))
     assert str(caught.value) == SLOW
     assert reads == []  # not one byte of the body was waited for
 
@@ -637,7 +726,7 @@ def test_a_slow_but_complete_response_within_the_limit_is_read_whole(monkeypatch
             return piece
 
     serve(monkeypatch, lambda url: Chunked(payload, url))
-    data, _ = make_client(total_timeout_sec=30.0)._get_page("https://api.example.test/rate_limit")
+    data, _ = make_client(total_timeout_sec=30.0)._get_page("https://api.example.test/probe")
     assert data == payload
     assert sizes and max(sizes) == 64 * 1024
     assert clock[0] == 1.25  # five reads (the last one empty) of a quarter second
@@ -773,9 +862,9 @@ def test_no_single_wait_before_the_body_is_longer_than_the_total_limit(monkeypat
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
     # A shorter total limit caps every wait on the connection and the headers.
-    make_client(timeout_sec=15.0, total_timeout_sec=5.0).check_rate_limit()
+    one_request(make_client(timeout_sec=15.0, total_timeout_sec=5.0))
     # A longer total limit leaves the socket timeout as it was.
-    make_client(timeout_sec=15.0, total_timeout_sec=30.0).check_rate_limit()
+    one_request(make_client(timeout_sec=15.0, total_timeout_sec=30.0))
     assert seen == [5.0, 15.0]
 
 
@@ -788,7 +877,7 @@ def test_a_connection_that_fails_while_the_body_is_read_ends_the_scan(monkeypatc
         urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: CutOff({}, request.full_url)
     )
     with pytest.raises(ApiBudgetError) as caught:
-        make_client().check_rate_limit()
+        one_request(make_client())
     assert str(caught.value) == "GitHub API could not be read"
     assert SECRET not in str(caught.value)
 
@@ -817,7 +906,7 @@ def test_no_authorization_header_without_a_token(monkeypatch):
         return FakeResponse({"resources": {"core": {"remaining": 5000}}}, request.full_url)
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda opener, request, data=None, timeout=None: urlopen(request))
-    GitHubClient(base_url="https://api.example.test", token=None).check_rate_limit()
+    one_request(GitHubClient(base_url="https://api.example.test", token=None))
     assert "Authorization" not in seen[0]
 
 
@@ -986,6 +1075,77 @@ def test_bot_authors_and_missing_accounts_are_skipped_before_files(github):
     assert github.calls_to("/files") == []
 
 
+# --- Comments in the conversation ---------------------------------------------
+
+
+def test_comments_in_the_conversation_are_read_from_the_issue_endpoint(github):
+    github.prs = {
+        1: api_pr(
+            1,
+            author="Alice",
+            files=[api_file("services/billing/a.py")],
+            issue_comments=[
+                issue_comment("Alice", when=NOW - timedelta(hours=2)),  # the author
+                issue_comment("Frank", when=NOW - timedelta(hours=3)),  # another person
+                issue_comment("ci-runner", kind="Bot"),  # a GitHub App bot
+                issue_comment("Renovate"),  # a bot named in the policy
+                {"user": None, "created_at": iso(NOW)},  # no account
+                {"user": {"login": "grace"}, "created_at": None},  # no time
+            ],
+        ),
+    }
+    result = make_client().scan("acme/shop", POLICY, now=NOW)
+    record = result.records[0]
+    assert github.calls_to("/repos/acme/shop/issues/1/comments") == ["/repos/acme/shop/issues/1/comments"]
+    conversation = record.conversation_comments
+    assert [(c.is_bot, c.author_token == record.author_token) for c in conversation] == [
+        (False, True),
+        (False, False),
+        (True, False),
+        (True, False),
+    ]
+    assert [c.created_at for c in conversation[:2]] == [NOW - timedelta(hours=2), NOW - timedelta(hours=3)]
+    assert record.inline_comments == ()
+    # The comment text is never looked at, and no login reaches a record.
+    dumped = json.dumps(dataclasses.asdict(result), default=str)
+    for leak in ("Alice", "Frank", "grace", "ci-runner", "Renovate", "explain the retry"):
+        assert leak not in dumped, leak
+
+
+def test_only_tier2_pull_requests_get_their_conversation_read(github):
+    github.prs = {
+        1: api_pr(1, files=[api_file("docs/readme.md")], issue_comments=[issue_comment()]),
+        2: api_pr(2, files=[api_file("services/billing/a.py")], issue_comments=[issue_comment()]),
+    }
+    result = make_client().scan("acme/shop", POLICY, now=NOW)
+    assert github.calls_to("/issues/2/comments") == ["/repos/acme/shop/issues/2/comments"]
+    assert len(result.records[0].conversation_comments) == 1
+
+
+def test_the_conversation_is_read_over_the_whole_contributor_window(github):
+    # Outside the scan window the commits are skipped, the conversation is not.
+    github.prs = {1: api_pr(1, merged=NOW - timedelta(days=120), files=[api_file("services/billing/a.py")], issue_comments=[issue_comment()])}
+    result = make_client().scan("acme/shop", POLICY, now=NOW)
+    assert result.records[0].commits == ()
+    assert len(result.records[0].conversation_comments) == 1
+
+
+def test_a_conversation_request_fails_like_any_other(github):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")], issue_comments=[issue_comment()])}
+    github.fail = {"/issues/": 429}
+    with pytest.raises(ApiBudgetError, match="HTTP 429"):
+        make_client().scan("acme/shop", POLICY, now=NOW)
+
+
+def test_every_pull_request_cost_is_counted(github):
+    # files, reviews, inline comments, conversation comments and commits: five requests
+    # for one Tier-2 pull request, after the one request that lists the window.
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    result = make_client().scan("acme/shop", POLICY, now=NOW)
+    assert result.requests_used == 6
+    assert ingest_github.REQUESTS_PER_PULL_REQUEST == 5
+
+
 # --- Scan loop: windows, paging, fast skip -----------------------------------
 
 
@@ -1086,7 +1246,7 @@ def test_empty_repository(github):
     result = make_client().scan("acme/shop", POLICY, now=NOW)
     assert result.records == ()
     assert result.repo_overview["tier_2_pr_share_pct"] == 0.0
-    assert result.requests_used == 2
+    assert result.requests_used == 1  # the listing alone
 
 
 def test_scan_records_feed_the_metrics(github):
@@ -1127,6 +1287,182 @@ def test_parse_github_time():
 def test_ingest_module_source_never_sleeps():
     source = Path(ingest_github.__file__).read_text(encoding="utf-8")
     assert "sleep" not in source.replace("Never sleep or retry", "").replace("never be called", "")
+
+
+def test_fast_skip_fetches_no_conversation_either(github):
+    github.prs = {1: api_pr(1, files=[api_file("docs/readme.md")], issue_comments=[issue_comment()])}
+    make_client().scan("acme/shop", POLICY, now=NOW)
+    assert not any("/issues/" in path for path in github.paths())
+
+
+# --- Long scans: the window is listed first and the scan warns early ----------
+
+
+def window_of(count: int, **kwargs) -> dict[int, dict]:
+    """``count`` merged pull requests of different people, newest first."""
+    return {
+        number: api_pr(number, author=f"author-{number}", merged=NOW - timedelta(hours=number), **kwargs)
+        for number in range(1, count + 1)
+    }
+
+
+def test_the_window_is_listed_before_any_file_is_fetched(github):
+    github.page_size = 2
+    github.prs = window_of(5, files=[api_file("services/billing/a.py")])
+    make_client().scan("acme/shop", POLICY, now=NOW)
+    paths = github.paths()
+    listing = [index for index, path in enumerate(paths) if path == "/repos/acme/shop/pulls"]
+    first_file = paths.index("/repos/acme/shop/pulls/1/files")
+    assert len(listing) == 3  # three pages of two
+    assert max(listing) < first_file
+    # The files are fetched in the order of the listing: newest first (pull request 1 here).
+    assert [path for path in paths if path.endswith("/files")][:2] == [
+        "/repos/acme/shop/pulls/1/files",
+        "/repos/acme/shop/pulls/2/files",
+    ]
+
+
+def test_a_scan_that_may_not_fit_its_budget_is_reported_before_the_fetching(github):
+    github.prs = window_of(60, files=[api_file("docs/readme.md")])
+    requested_when_warned = []
+
+    def warn(message):
+        requested_when_warned.append(list(github.paths()))
+        warnings.append(message)
+
+    warnings: list[str] = []
+    scanner = make_client(max_api_requests=100)
+    scanner.scan("acme/shop", POLICY, now=NOW, warn=warn)
+    assert requested_when_warned == [[ "/repos/acme/shop/pulls" ] * 1]
+    assert warnings == [
+        "This scan may not finish within its limits. 60 merged pull requests in the window need "
+        "between 60 and 300 API requests. Only 99 requests are left in the request budget of 100. "
+        "The scan stops with exit code 4 at the first limit reached. Raise --max-api-requests, or "
+        "shorten the window with --days to need fewer requests."
+    ]
+
+
+def test_a_scan_that_cannot_fit_its_budget_is_said_so_and_still_runs(github):
+    github.prs = window_of(60, files=[api_file("docs/readme.md")])
+    warnings: list[str] = []
+    scanner = make_client(max_api_requests=50)
+    with pytest.raises(ApiBudgetError, match="budget of 50 requests is exhausted"):
+        scanner.scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert warnings == [
+        "This scan cannot finish within its limits. 60 merged pull requests in the window need "
+        "at least 60 API requests. Only 49 requests are left in the request budget of 50. The scan "
+        "stops with exit code 4 at the first limit reached. Raise --max-api-requests, or shorten "
+        "the window with --days to need fewer requests."
+    ]
+    assert scanner.requests_used == 50
+
+
+def test_a_scan_that_may_not_fit_the_quota_is_reported_with_the_numbers_of_the_headers(github):
+    github.prs = window_of(60, files=[api_file("docs/readme.md")])
+    github.set_quota(200)
+    reset = datetime.fromtimestamp(int(FakeGitHub.FULL_QUOTA["x-ratelimit-reset"]), timezone.utc)
+    warnings: list[str] = []
+    result = make_client(max_api_requests=2000).scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert len(result.records) == 0 and len(warnings) == 1
+    assert warnings == [
+        "This scan may not finish within its limits. 60 merged pull requests in the window need "
+        "between 60 and 300 API requests. GitHub has only 200 of 5000 requests per hour left for "
+        f"these endpoints (counting starts again at {reset:%H:%M} UTC). The scan stops with exit code 4 "
+        "at the first limit reached. Run the scan again when more of the hour's quota is left, or "
+        "shorten the window with --days."
+    ]
+
+
+def test_a_scan_too_long_for_a_full_hour_is_told_to_shorten_the_window(github):
+    github.prs = window_of(1100, files=[api_file("docs/readme.md")])
+    warnings: list[str] = []
+    make_client(max_api_requests=20000).scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert len(warnings) == 1
+    assert "need between 1100 and 5500 API requests" in warnings[0]
+    assert "Raise --max-api-requests" not in warnings[0]
+    assert warnings[0].endswith("Shorten the window with --days to need fewer requests.")
+
+
+@pytest.mark.parametrize(
+    "count, budget, remaining",
+    [
+        (10, 800, 5000),  # 10 to 50 requests: fits every limit
+        (100, 800, 5000),  # at most 500: fits
+        (150, 800, 750),  # at most 750: fits both what is left
+        (0, 5, 5),  # nothing left to fetch
+    ],
+)
+def test_a_scan_that_fits_its_limits_is_not_reported(github, count, budget, remaining):
+    github.prs = window_of(count, files=[api_file("docs/readme.md")])
+    github.set_quota(remaining)
+    warnings: list[str] = []
+    make_client(max_api_requests=budget).scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert warnings == []
+
+
+def test_a_warning_that_cannot_be_shown_does_not_stop_the_scan(github):
+    github.prs = window_of(60, files=[api_file("docs/readme.md")])
+
+    def broken(message):
+        raise OSError("standard error is closed")
+
+    shown: list[str] = []
+    scanner = make_client(max_api_requests=100)  # too small for at most 300 requests: a warning is due
+    result = scanner.scan("acme/shop", POLICY, now=NOW, warn=broken)
+    assert result.total_merged_prs_analyzed == 60
+    assert ingest_github.long_scan_warning(60, 1, 100, scanner.rate_limit) is not None
+
+
+def test_headers_without_a_lookup_leave_the_quota_numbers_as_they_were(github):
+    github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
+    scanner = make_client()
+    before = ingest_github.RateLimit(5000, 4999, 1)
+    scanner.rate_limit = before
+    scanner._read_rate_limit(object())  # no get method at all
+    assert scanner.rate_limit is before
+    scanner._read_rate_limit({"x-ratelimit-limit": 5000})  # plain integers, not text
+    assert scanner.rate_limit is before
+
+
+def test_only_a_status_word_is_kept_for_a_file(github):
+    github.prs = {1: api_pr(1, files=[{"filename": "services/billing/a.py", "additions": 1, "deletions": 0, "status": {"patch": "x"}}, api_file("services/billing/b.py", status="removed")])}
+    record = make_client().scan("acme/shop", POLICY, now=NOW).records[0]
+    assert [f.status for f in record.files] == ["modified", "removed"]
+
+
+def test_without_a_recipient_a_long_scan_still_runs(github):
+    github.prs = window_of(60, files=[api_file("docs/readme.md")])
+    result = make_client(max_api_requests=100).scan("acme/shop", POLICY, now=NOW)
+    assert result.total_merged_prs_analyzed == 60
+
+
+def test_bots_and_unmerged_pull_requests_do_not_make_a_scan_long(github):
+    github.prs = {
+        **window_of(3, files=[api_file("docs/readme.md")]),
+        4: api_pr(4, author="dependabot[bot]", kind="Bot"),
+        5: unmerged(5),
+        6: api_pr(6, merged=NOW - timedelta(days=181)),
+    }
+    warnings: list[str] = []
+    make_client(max_api_requests=16).scan("acme/shop", POLICY, now=NOW, warn=warnings.append)
+    assert warnings == []  # 3 to 15 requests fit the 15 that are left after the listing
+
+
+def test_long_scan_warning_counts_only_what_is_still_to_be_fetched():
+    full = FakeGitHub.FULL_QUOTA
+    quota = ingest_github.RateLimit(5000, 4990, int(full["x-ratelimit-reset"]))
+    # 3000 were listed and 1990 of the budget are left: 1990 to 9950 requests.
+    warning = ingest_github.long_scan_warning(1990, 10, 2000, quota)
+    assert "1990 merged pull requests in the window need between 1990 and 9950 API requests" in warning
+    assert "Only 1990 requests are left in the request budget of 2000" in warning
+    assert ingest_github.long_scan_warning(100, 10, 2000, quota) is None
+
+
+def test_the_warning_never_repeats_a_header_value():
+    quota = ingest_github.RateLimit(5000, 100, 10 ** 15)  # no date can hold this
+    warning = ingest_github.long_scan_warning(2000, 10, 9000, quota)
+    assert "counting starts again" not in warning
+    assert "1000000000000000" not in warning
 
 
 # --- No-setup discovery: declared, structural and keyword bases ---------------
@@ -1409,13 +1745,20 @@ def test_discovery_requests_count_against_the_budget(github):
     github.repository = {"default_branch": "main"}
     github.tree = tree_of("CODEOWNERS", "Dockerfile")
     github.contents["CODEOWNERS"] = codeowners_document("Dockerfile @team\n")
+    scanner = make_client(max_api_requests=4)
+    # 1 repository, 2 branch rules, 3 tree, 4 CODEOWNERS; the pull request list is request 5.
+    with pytest.raises(ApiBudgetError, match="budget of 4 requests is exhausted"):
+        scanner.scan("acme/shop", heuristic_policy(), now=NOW)
+    assert scanner.requests_used == 4
+    assert len(github.calls) == 4
+    assert not any(path == "/repos/acme/shop/pulls" for path in github.paths())
+
+    # With one request more the window is listed; the first file request is then refused.
     scanner = make_client(max_api_requests=5)
-    # 1 preflight, 2 repository, 3 branch rules, 4 tree, 5 CODEOWNERS; the pull request list is request 6.
+    github.prs[1] = one_file_pr(1, "a", "Dockerfile")
     with pytest.raises(ApiBudgetError, match="budget of 5 requests is exhausted"):
         scanner.scan("acme/shop", heuristic_policy(), now=NOW)
-    assert scanner.requests_used == 5
-    assert len(github.calls) == 5
-    assert not any(path == "/repos/acme/shop/pulls" for path in github.paths())
+    assert [path for path in github.paths() if "pulls" in path] == ["/repos/acme/shop/pulls"]
 
 
 def test_every_discovery_request_is_counted(github):

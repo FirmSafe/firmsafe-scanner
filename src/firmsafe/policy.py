@@ -48,6 +48,11 @@ DEFAULT_HEURISTIC_TIER2_PATTERNS: tuple[str, ...] = (
     "**/*terraform*/**",
 )
 
+# The folder keywords match a folder name in any letter case, so `Payment`,
+# `AUTH` and `billing` all match. Only ASCII letters change case; a letter
+# that merely looks like an ASCII one does not.
+KEYWORD_MATCH_FLAGS = re.IGNORECASE | re.ASCII
+
 DEFAULT_GENERATED_AND_LOCKFILES: tuple[str, ...] = (
     "**/package-lock.json",
     "**/pnpm-lock.yaml",
@@ -96,8 +101,15 @@ def normalize_posix_path(raw: str) -> str:
 
 
 @functools.lru_cache(maxsize=1024)
-def compile_glob(pattern: str) -> re.Pattern[str]:
-    """Compile a glob into an anchored regular expression (SPEC.md 4.4B)."""
+def compile_glob(pattern: str, ignore_case: bool = False) -> re.Pattern[str]:
+    """Compile a glob into an anchored regular expression (SPEC.md 4.4B).
+
+    A pattern matches as it is written, unless ``ignore_case`` is set. Only
+    the built-in folder keywords set it: a folder is then found whatever its
+    letter case, and the module keeps the spelling of the repository.
+    """
+    if not isinstance(ignore_case, bool):
+        raise PolicyConfigError("ignore_case must be true or false")
     normalized = normalize_posix_path(pattern)
     segments: list[str] = []
     for segment in normalized.split("/"):
@@ -110,7 +122,7 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
             raise PolicyConfigError("a path segment may not mix '**' with other characters")
 
     if segments == ["**"]:
-        return re.compile(r"^.+$")
+        return re.compile(r"^.+$", KEYWORD_MATCH_FLAGS if ignore_case else 0)
 
     parts: list[tuple[str, str]] = []
     for index, segment in enumerate(segments):
@@ -142,7 +154,7 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
         else:  # lead
             expr += fragment
         previous = kind
-    return re.compile(f"^{expr}$")
+    return re.compile(f"^{expr}$", KEYWORD_MATCH_FLAGS if ignore_case else 0)
 
 
 def _segment_regex(segment: str) -> str:
@@ -161,12 +173,15 @@ def _has_wildcard(segment: str) -> bool:
     return "*" in segment or "?" in segment
 
 
-def make_tier_rule(raw_pattern: str, basis: str = BASIS_COGNITIVE_MD) -> TierRule:
+def make_tier_rule(
+    raw_pattern: str, basis: str = BASIS_COGNITIVE_MD, ignore_case: bool = False
+) -> TierRule:
     """Build a TierRule with its static module prefix (SPEC.md 4.4C).
 
     Only directory segments count toward the prefix, so a ``module_path`` is
     always a directory. The last segment of a pattern names a file and is
-    never part of the prefix.
+    never part of the prefix. With ``ignore_case`` the pattern matches a path
+    in any letter case; only the built-in folder keywords use it.
     """
     normalized = normalize_posix_path(raw_pattern)
     static: list[str] = []
@@ -177,13 +192,14 @@ def make_tier_rule(raw_pattern: str, basis: str = BASIS_COGNITIVE_MD) -> TierRul
     return TierRule(
         raw_pattern=normalized,
         static_prefix="/".join(static) if static else None,
-        regex=compile_glob(normalized),
+        regex=compile_glob(normalized, ignore_case),
         basis=basis,
+        ignore_case=ignore_case,
     )
 
 
 @functools.lru_cache(maxsize=1024)
-def _last_directory_group_regex(raw_pattern: str) -> tuple[re.Pattern[str], int] | None:
+def _last_directory_group_regex(raw_pattern: str, ignore_case: bool) -> tuple[re.Pattern[str], int] | None:
     """Regex for the last run of plain directory segments in a wildcard-leading pattern.
 
     Runs are separated by ``**``: for ``**/a/**/b/c/**`` the last run is ``b/c``.
@@ -198,7 +214,8 @@ def _last_directory_group_regex(raw_pattern: str) -> tuple[re.Pattern[str], int]
     last = next((run for run in reversed(runs) if run), None)
     if not last:
         return None
-    return re.compile("^" + "/".join(_segment_regex(segment) for segment in last) + "$"), len(last)
+    expression = "^" + "/".join(_segment_regex(segment) for segment in last) + "$"
+    return re.compile(expression, KEYWORD_MATCH_FLAGS if ignore_case else 0), len(last)
 
 
 def _module_from_file(rule: TierRule, filename: str) -> str:
@@ -212,9 +229,12 @@ def _module_from_file(rule: TierRule, filename: str) -> str:
     ``migrations/foo/migrations/001.sql`` stays its own module. Without plain
     directory segments (``**``, ``**/*.sql``), the module is the file's own
     directory; a file in the repository root gives ``_root``.
+
+    The directories are read as the repository spells them, so a rule that
+    matches in any letter case still gives the module path as written.
     """
     directories = filename.split("/")[:-1]
-    group = _last_directory_group_regex(rule.raw_pattern)
+    group = _last_directory_group_regex(rule.raw_pattern, rule.ignore_case)
     if group is not None:
         run_regex, width = group
         found = [
@@ -782,7 +802,7 @@ def heuristic_policy(window_days: int = DEFAULT_WINDOW_DAYS) -> CognitivePolicy:
         policy_mode="heuristic",
         privacy=PrivacyConfig(),
         thresholds=ThresholdsConfig(),
-        tier_2_rules=tuple(make_tier_rule(p, BASIS_KEYWORD) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS),
+        tier_2_rules=tuple(make_tier_rule(p, BASIS_KEYWORD, ignore_case=True) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS),
         exclusions=ExclusionsConfig(
             bot_authors=(),
             generated_and_lockfiles=DEFAULT_GENERATED_AND_LOCKFILES,

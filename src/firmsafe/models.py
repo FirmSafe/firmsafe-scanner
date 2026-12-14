@@ -139,10 +139,18 @@ class TierRule:
     static_prefix: str | None
     regex: re.Pattern[str]
     basis: str = BASIS_COGNITIVE_MD
+    # True for the built-in folder keywords only: they match a folder name in
+    # any letter case. A pattern from a policy file or a declaration matches
+    # as it is written.
+    ignore_case: bool = False
 
     def __post_init__(self) -> None:
         if self.basis not in BASIS_RANK:
             raise ValueError("unknown Tier-2 basis")
+        if not isinstance(self.ignore_case, bool):
+            raise ValueError("ignore_case must be true or false")
+        if bool(self.regex.flags & re.IGNORECASE) != self.ignore_case:
+            raise ValueError("the compiled pattern and ignore_case must agree")
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +215,12 @@ class ReviewEvent:
 
 @dataclass(frozen=True, slots=True)
 class CommentEvent:
+    """One comment, reduced to what the metrics need.
+
+    The same type is used for an inline review comment and for a comment in
+    the pull request conversation. The comment text is never kept.
+    """
+
     author_token: str
     created_at: datetime
     is_bot: bool
@@ -238,11 +252,22 @@ class PullRequestRecord:
     reviews: tuple[ReviewEvent, ...]
     inline_comments: tuple[CommentEvent, ...]
     commits: tuple[CommitEvent, ...]
+    # Comments in the pull request conversation, as opposed to inline review
+    # comments. Both kinds count as feedback. Neither field has a default, so
+    # a record is never built without both kinds being stated.
+    conversation_comments: tuple[CommentEvent, ...]
 
     def __post_init__(self) -> None:
         _require_aware(self.created_at, "created_at")
         _require_aware(self.merged_at, "merged_at")
-        for name in ("labels", "files", "reviews", "inline_comments", "commits"):
+        for name in (
+            "labels",
+            "files",
+            "reviews",
+            "inline_comments",
+            "commits",
+            "conversation_comments",
+        ):
             if not isinstance(getattr(self, name), tuple):
                 raise ValueError(f"{name} must be a tuple")
 

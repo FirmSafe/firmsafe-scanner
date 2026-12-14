@@ -4,6 +4,11 @@ Standard library only: this module must run with no packages installed.
 It never prints a key or value taken from the file it checks. A failure is
 reported as a fixed rule ID plus a structural path made of known key names
 and array indexes, with ``<unknown_key>`` standing in for anything else.
+
+One exception exists for ``module_path`` only. A repository may hold a
+folder named after a route placeholder, such as ``{id}`` or ``{session_id}``.
+A brace pair that holds nothing but such a name is not code. Every other
+brace, and every brace in any other string, is still treated as code.
 """
 
 from __future__ import annotations
@@ -97,6 +102,28 @@ _FORBIDDEN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+# --- Route placeholders in a module path -------------------------------------
+#
+# A module path may hold a placeholder such as ``{id}`` or ``{session_id}``:
+# one brace pair around 1 to 64 letters, digits, ``_``, ``.`` or ``-``. For a
+# module path, and only there, such a pair does not count as code. Every rule
+# then runs on three texts: the path as it is, the path with its placeholders
+# taken out, and the path with each placeholder replaced by its name. Only the
+# path as it is may hold the braces of a placeholder. So a brace that is not
+# part of a placeholder (empty, nested, spaced, quoted, or holding other
+# characters) still fails, and no marker, digest, address or handle can hide
+# behind, inside or across a placeholder.
+
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_.-]{1,64})\}")
+# The parent of a module_path value: a direct element of the modules array.
+_MODULE_PARENT_RE = re.compile(r"\$\.tier_2_modules\[\d+\]")
+# RULE_FORBIDDEN_DIFF_OR_CODE for a module path: every marker, without the bare brace.
+_MODULE_PATH_CODE_RE = re.compile(
+    r"(?:@@ |^\+\+\+ |^--- |diff --git|\bdef\s+\w+\s*\(|\bfunction\s+\w*\s*\(|"
+    r"\bclass\s+\w+[\s:(]|\bSELECT\s+.+\s+FROM\b|;)",
+    re.MULTILINE,
+)
+
 
 class VerificationFailure(Exception):
     """A failed check. Carries only a fixed rule ID and a sanitized path."""
@@ -159,8 +186,14 @@ _CHILD_KEYS: dict[tuple[frozenset[str], str], frozenset[str]] = {
 }
 
 
-def _scan_strings(node: object, path: str, allowed: frozenset[str] | None) -> None:
-    """Check every string key and value for identifiers, diffs and code."""
+def _scan_strings(
+    node: object, path: str, allowed: frozenset[str] | None, placeholder_allowed: bool = False
+) -> None:
+    """Check every string key and value for identifiers, diffs and code.
+
+    ``placeholder_allowed`` is True only for the value of ``module_path`` in
+    one module object. A dict, a list or a key never inherits it.
+    """
     if isinstance(node, dict):
         for key, value in node.items():
             key_path = _join(path, key, allowed)
@@ -168,17 +201,53 @@ def _scan_strings(node: object, path: str, allowed: frozenset[str] | None) -> No
             child: frozenset[str] | None = None
             if isinstance(key, str) and allowed is not None:
                 child = _CHILD_KEYS.get((allowed, key))
-            _scan_strings(value, key_path, child)
+            # The parent path must be one module exactly.
+            value_allows_placeholder = (
+                isinstance(key, str)
+                and key == "module_path"
+                and allowed is ANY_MODULE_KEYS
+                and _MODULE_PARENT_RE.fullmatch(path) is not None
+            )
+            _scan_strings(value, key_path, child, value_allows_placeholder)
     elif isinstance(node, list):
         for index, value in enumerate(node):
             _scan_strings(value, f"{path}[{index}]", allowed)
     elif isinstance(node, str):
-        _check_string(node, path)
+        _check_string(node, path, placeholder_allowed)
 
 
-def _check_string(text: str, path: str) -> None:
+def _check_string(text: str, path: str, placeholder_allowed: bool = False) -> None:
+    """Fail on the first forbidden rule. A module path may hold route placeholders.
+
+    For such a path every rule runs on three texts: the path as it is, the path
+    with its placeholders taken out, and the path with each placeholder replaced
+    by its name. Only in the path as it is do the braces of a placeholder not
+    count as code, so nothing forbidden can hide behind or inside a placeholder.
+    """
+    if not placeholder_allowed:
+        for rule, pattern in _FORBIDDEN_RULES:
+            if pattern.search(text):
+                raise VerificationFailure(rule, path)
+        return
+    without_placeholders = _PLACEHOLDER_RE.sub("", text)
+    names_only = _PLACEHOLDER_RE.sub(lambda match: match.group(1), text)
     for rule, pattern in _FORBIDDEN_RULES:
-        if pattern.search(text):
+        if rule == RULE_FORBIDDEN_DIFF_OR_CODE:
+            # The path as it is is checked against every marker but the bare
+            # brace. The other two texts hold no placeholder, so in them every
+            # marker and any brace at all counts.
+            forbidden = (
+                _MODULE_PATH_CODE_RE.search(text)
+                or pattern.search(without_placeholders)
+                or pattern.search(names_only)
+            )
+        else:
+            forbidden = (
+                pattern.search(text)
+                or pattern.search(without_placeholders)
+                or pattern.search(names_only)
+            )
+        if forbidden:
             raise VerificationFailure(rule, path)
 
 

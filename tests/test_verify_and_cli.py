@@ -437,6 +437,116 @@ def test_npm_scope_folders_inside_a_path_pass_but_a_leading_scope_fails(tmp_path
     )
 
 
+# --- Route placeholders in a module path -----------------------------------
+
+ROUTE_FOLDER = (
+    "www/apps/api-reference/specs/store/code_samples/JavaScript/"
+    "store_payment-collections_{id}_payment-sessions_{session_id}"
+)
+
+
+def test_route_placeholders_in_a_module_path_pass(tmp_path, capsys):
+    payload = valid_export()
+    payload["tier_2_modules"][1]["module_path"] = ROUTE_FOLDER
+    payload["tier_2_modules"][2]["module_path"] = "docs/routes/{...slug}/{a.b-c}/{_}"
+    target = write(tmp_path, payload)
+    assert run_verify(target, capsys) == 0, run_verify.err
+    assert target.exists()
+
+
+CODE = "RULE_FORBIDDEN_DIFF_OR_CODE"
+
+
+@pytest.mark.parametrize(
+    "path, rule",
+    [
+        ("docs/{{id}}", CODE),  # nested
+        ("docs/{id}}", CODE),  # unbalanced
+        ("{{id}", CODE),
+        ("docs/{}", CODE),  # empty
+        ("docs/{ id }", CODE),  # spaced
+        ('docs/{"a":1}', CODE),  # a JSON object
+        ("docs/{'a': 1}", CODE),  # a dictionary
+        ("docs/{a:1}", CODE),  # a key and a value
+        ("docs/{a, b}", CODE),  # a list of names
+        ("docs/{a;b}", CODE),  # a statement
+        ("docs/{a b}", CODE),  # words
+        ("docs/{if(x){y;}}", CODE),  # code
+        ("docs/{id}/def foo():", CODE),  # code after the placeholder
+        ("docs/{id};", CODE),  # a semicolon after the placeholder
+        ("docs/{id}@@ -1,2 +1,2 @@", CODE),  # a diff hunk after the placeholder
+        ("docs/def {id} foo(", CODE),  # a marker that shows only once the placeholder is taken out
+        ("docs/diff --{id}git", CODE),
+        ("docs/class {id}Foo:", CODE),
+        ("docs/{" + "a" * 65 + "}", CODE),  # too long for a placeholder name
+        ("docs/{" + "a1" * 20 + "}", "RULE_FORBIDDEN_HEX_DIGEST"),  # a 40-character digest inside the braces
+        ("docs/{x}/" + "b" * 64, "RULE_FORBIDDEN_HEX_DIGEST"),  # a 64-character digest after the placeholder
+        ("docs/{x}/alice@example.com", "RULE_FORBIDDEN_EMAIL"),  # an email address after the placeholder
+        ("docs/{x}/team @someone", "RULE_FORBIDDEN_HANDLE"),  # a handle after the placeholder
+        ("docs/{class} Foo:", CODE),  # a code marker whose keyword is a placeholder name
+        ("docs/{def} foo():", CODE),
+        ("docs/{function} bar():", CODE),
+        ("docs/{SELECT} a FROM b", CODE),
+        ("docs/{cl}{ass} Foo:", CODE),  # a code marker split over two placeholders
+        ("docs/{" + "a" * 20 + "}{" + "f" * 20 + "}", "RULE_FORBIDDEN_HEX_DIGEST"),  # a digest split over two placeholders
+        ("docs/{x} alice@{example.com}", "RULE_FORBIDDEN_EMAIL"),  # an address whose domain is a placeholder
+        ("docs/{x} team @{someone}", "RULE_FORBIDDEN_HANDLE"),  # a handle whose name is a placeholder
+        ("docs/{x}/line\nbreak", "RULE_CONTROL_CHAR"),
+    ],
+)
+def test_any_other_brace_or_code_in_a_module_path_still_fails(tmp_path, capsys, path, rule):
+    payload = valid_export()
+    payload["tier_2_modules"][1]["module_path"] = path
+    target = write(tmp_path, payload)
+    assert run_verify(target, capsys) == 2
+    assert "alice@example.com" not in run_verify.err and "someone" not in run_verify.err
+    assert run_verify.err == (
+        f"[FIRMSAFE-VERIFY-FAIL] rule={rule} path=$.tier_2_modules[1].module_path\n"
+    )
+    assert not target.exists()
+
+
+def test_a_brace_is_code_everywhere_except_in_a_module_path(tmp_path, capsys):
+    cases = [
+        (lambda d: d["tier_2_modules"][0].__setitem__("status", "{REPORTED}"), "$.tier_2_modules[0].status"),
+        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", "HIGH{REVIEW_COMPRESSION}"), "$.tier_2_modules[0].risk_flag"),
+        (lambda d: d.__setitem__("policy_mode", "heuristic{id}"), "$.policy_mode"),
+        (lambda d: d["tier_2_modules"][1].__setitem__("module_path", ["docs/{id}"]), "$.tier_2_modules[1].module_path[0]"),
+        # A module object nested one level deeper is not a module, whatever key it holds.
+        (lambda d: d["tier_2_modules"].__setitem__(1, [{"module_path": "docs/{id}"}]), "$.tier_2_modules[1][0].module_path"),
+        (lambda d: d["repo_overview"].__setitem__("docs/{id}", 1), "$.repo_overview.<unknown_key>"),
+        (lambda d: d["tier_2_modules"][1].__setitem__("{id}", 1), "$.tier_2_modules[1].<unknown_key>"),
+        (lambda d: d.__setitem__("docs/{id}", 1), "$.<unknown_key>"),
+    ]
+    for poison, path in cases:
+        payload = valid_export()
+        poison(payload)
+        target = write(tmp_path, payload)
+        assert run_verify(target, capsys) == 2
+        assert run_verify.err == f"[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_DIFF_OR_CODE path={path}\n"
+
+
+def test_a_module_path_with_placeholders_passes_the_whole_cli_scan(tmp_path, fake_github, monkeypatch, capsys):
+    # A repository holds a documentation folder named after a route.
+    fake_github.repository = {"default_branch": "main"}
+    fake_github.tree = {"truncated": False, "tree": [
+        {"path": f"{ROUTE_FOLDER}/curl.sh", "type": "blob"},
+        *(f"docs/file{index}.md" for index in range(40)),
+    ]}
+    for index, author in enumerate(("a", "c", "d")):
+        fake_github.prs[index + 1] = healthy_pr(index + 1, author, f"{ROUTE_FOLDER}/curl.sh")
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["scan", "--repo", "acme/shop", "--heuristic-tiers", "--days", "180"])
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    payload = json.loads((tmp_path / "firmsafe-summary.json").read_text())
+    module = next(m for m in payload["tier_2_modules"] if m["module_path"] == ROUTE_FOLDER)
+    assert module["basis"] == "KEYWORD"
+    assert ve.verify_json_bytes((tmp_path / "firmsafe-summary.json").read_bytes())
+    # The path is escaped for the table like any other, and keeps its braces.
+    assert ROUTE_FOLDER in (tmp_path / "firmsafe-report.md").read_text()
+
+
 # --- verify_file and the standalone launcher --------------------------------
 
 
@@ -919,7 +1029,8 @@ def test_exit_4_for_api_and_budget_errors(tmp_path, fake_github, monkeypatch, ca
     extra = []
     slow_message = ""
     if case == "rate-limit":
-        fake_github.remaining = 10
+        # The headers of the scan's own requests report too little quota.
+        fake_github.set_quota(10)
     elif case == "http-403":
         fake_github.fail = {"/repos/acme/shop/pulls": 403}
     elif case == "budget":
@@ -943,7 +1054,9 @@ def test_exit_4_for_api_and_budget_errors(tmp_path, fake_github, monkeypatch, ca
     code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, *extra)
     assert code == 4
     assert out == ""
-    assert err.startswith("[FIRMSAFE-API] ")
+    # A long scan may have warned first; the abort is the last line.
+    assert err.strip().splitlines()[-1].startswith("[FIRMSAFE-API] ")
+    assert err.startswith("[FIRMSAFE-API] ") or err.startswith("[FIRMSAFE-QUOTA] ")
     if slow_message:
         # Fixed text only, one request, and the scan stopped before any export was written.
         assert err.strip() == f"[FIRMSAFE-API] {slow_message}"
@@ -984,6 +1097,34 @@ def test_heuristic_tiers_falls_back_when_the_policy_is_missing_or_invalid(tmp_pa
     assert code == 0
     assert "policy COGNITIVE.md could not be used" in captured.err
     assert json.loads((tmp_path / "firmsafe-summary.json").read_text())["policy_mode"] == "heuristic"
+
+
+def test_a_scan_that_may_not_fit_its_budget_warns_first_and_still_writes_a_verified_export(
+    tmp_path, fake_github, monkeypatch, capsys
+):
+    # Nine pull requests need between 9 and 45 requests after the listing; 29 are left.
+    for index, author in enumerate("abcdefghi"):
+        fake_github.prs[index + 1] = healthy_pr(index + 1, author, f"docs/page{index}.md")
+    for index, author in enumerate(("a", "c", "d")):
+        fake_github.prs[index + 10] = healthy_pr(index + 10, author, f"services/billing/{index}.py")
+    code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, "--max-api-requests", "30")
+    assert code == 0, err
+    lines = err.strip().splitlines()
+    assert lines[0] == (
+        "[FIRMSAFE-QUOTA] This scan may not finish within its limits. 12 merged pull requests in the "
+        "window need between 12 and 60 API requests. Only 29 requests are left in the request budget of 30. "
+        "The scan stops with exit code 4 at the first limit reached. Raise --max-api-requests, or "
+        "shorten the window with --days to need fewer requests."
+    )
+    assert len(lines) == 1
+    assert ve.verify_json_bytes((tmp_path / "firmsafe-summary.json").read_bytes())
+    assert (tmp_path / "firmsafe-report.md").exists()
+
+
+def test_a_scan_that_fits_prints_no_quota_warning(tmp_path, fake_github, monkeypatch, capsys):
+    install_healthy(fake_github)
+    code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys)
+    assert code == 0 and err == ""
 
 
 def test_days_override_and_policy_window(tmp_path, fake_github, monkeypatch, capsys):

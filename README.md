@@ -101,7 +101,7 @@ Without a policy file, `--heuristic-tiers` scans with three signals that need no
 
 - **Whole folders:** the CI workflow folder (`.github/workflows`); Kubernetes and Helm folders, meaning a folder with a `kustomization.yml` or `.yaml`, a Helm `Chart.yml`, `.yaml` or `Chart.lock`, or any YAML, JSON, Terraform or container file inside a folder named `k8s`, `kubernetes`, `kube`, `helm` or `charts`; and migration folders with at least two files named like `V1__name.sql`, `0001_name.py`, `20261001000000_name.rb`, or a pair of `up.sql` and `down.sql`.
 - **Single files:** `Dockerfile`, `Dockerfile.<variant>`, `<name>.Dockerfile`, `docker-compose*.yml` or `.yaml`, `compose*.yml` or `.yaml`, any `*.tf` or `*.tf.json` file, and a `*.k8s.yml`, `.yaml` or `.json`, `*.kubernetes.*` or `*.minikube.*` file outside a Kubernetes or Helm folder. Such a file belongs to the module of the folder that contains it. The rest of that folder is not Tier 2, so code next to a `Dockerfile`, such as authentication under `apps/api/v2`, is still found by the other signals.
-3. **Folder keywords.** Folders whose name contains a word such as `auth`, `billing`, `payment`, `ledger`, `migration`, `crypto`, `security`, `infra` or `terraform`.
+3. **Folder keywords.** Folders whose name contains a word such as `auth`, `billing`, `payment`, `ledger`, `migration`, `crypto`, `security`, `infra` or `terraform`. The word is found whatever its letter case, so `Payment`, `AUTH` and `billing` all match. The module keeps the spelling of the repository, for example `src/Shop/Component/Payment`. Only these built-in keywords match in any letter case. A pattern in a `COGNITIVE.md`, a `CODEOWNERS` file or a branch rule matches as it is written.
 
 At most 128 folders and 512 single files from the tree are used, and at most 500 declared paths. The repository root is never treated as one whole folder.
 
@@ -115,7 +115,7 @@ When the policy file is missing or invalid and `--heuristic-tiers` is set, firms
 
 A repository without `CODEOWNERS` or without such a branch rule is a normal case. The scan then uses the other two signals. A broad `CODEOWNERS` line such as `* @team` is ignored, because it names a default owner rather than one path. So is any declared path that covers a fifth or more of the files in the repository, such as `packages/` in a monorepo: it is an ownership default, not one critical area.
 
-GitHub allows 60 API requests per hour without a token. A scan needs about one request per merged pull request, so run scans with a token, which allows 5,000 requests per hour.
+GitHub allows 60 API requests per hour without a token. A scan needs one request per merged pull request in the lookback window, and up to four more for each pull request that touches Tier 2 files, so run scans with a token, which allows 5,000 requests per hour. See [Stay within the API budget](#stay-within-the-api-budget).
 
 ### Pin the action to a commit
 
@@ -222,7 +222,7 @@ Each Tier 2 file belongs to one module, and the report has one row per module. T
 - Only directory names count. A pattern that names one file gives the directory that contains it. `src/firmsafe/verify_export.py` gives `src/firmsafe`. A pattern with no plain directory before it, such as `action.yml`, `*.sql` or `**/*.sql`, uses the directory of each matched file.
 - If the pattern starts with a wildcard, the module comes from the matched file. `**/migrations/**` matching `apps/core/migrations/001.sql` gives `apps/core/migrations`. A matching file in the repository root gives `_root`.
 
-In heuristic mode, the module is the directory path up to and including the first directory whose name contains the keyword. `services/billing/stripe/charge.py` gives `services/billing`. `auth/jwt.py` gives `auth`.
+In heuristic mode, the module is the directory path up to and including the first directory whose name contains the keyword. `services/billing/stripe/charge.py` gives `services/billing`. `auth/jwt.py` gives `auth`. The keyword is found in any letter case, and the module path is written as the repository spells it: `src/Shop/Component/Payment/Controller/Capture.php` gives `src/Shop/Component/Payment`.
 
 When a declared pattern starts with a wildcard and its folder name occurs more than once in a path, firmsafe takes the last place where the pattern's folder names match in a row. `**/migrations/**` matching `migrations/foo/migrations/001.sql` gives `migrations/foo/migrations`.
 
@@ -256,7 +256,6 @@ All requests are `GET` requests to the GitHub API. Nothing is sent anywhere else
 
 | Endpoint | What is used from the response |
 | --- | --- |
-| `/rate_limit` | Remaining request quota, before the scan starts. |
 | `/repos/{owner}/{repo}` | The name of the default branch. Only with `--heuristic-tiers`. |
 | `/repos/{owner}/{repo}/rules/branches/{branch}` | The restricted file paths of branch rules that limit file paths. Only with `--heuristic-tiers`. |
 | `/repos/{owner}/{repo}/git/trees/{branch}?recursive=1` | File paths only, to find workflow, Kubernetes, Helm and migration folders and single deployment files, and to measure how much of the repository a declared path covers. File contents are never fetched. Only with `--heuristic-tiers`. |
@@ -265,15 +264,24 @@ All requests are `GET` requests to the GitHub API. Nothing is sent anywhere else
 | `/repos/{owner}/{repo}/pulls/{n}/files` | File name, added and deleted line counts. The diff is discarded on arrival. |
 | `/repos/{owner}/{repo}/pulls/{n}/reviews` | Review state and time, body length, reviewer account type. |
 | `/repos/{owner}/{repo}/pulls/{n}/comments` | Time of each inline review comment and author account type. |
+| `/repos/{owner}/{repo}/issues/{n}/comments` | Time of each comment in the pull request conversation and author account type. The comment text is never read. |
 | `/repos/{owner}/{repo}/pulls/{n}/commits` | Commit author and committer dates, whether a commit is a merge, whether it carries a human co-author trailer. |
 
-Pull requests that touch no Tier 2 file skip the last three requests. The four `--heuristic-tiers` requests add at most six requests to a scan, and every one of them counts against `--max-api-requests`. When one of them answers `404` because the file or rule does not exist, the scan continues. Any other error ends the scan with exit code 4.
+Pull requests that touch no Tier 2 file skip the last four requests. The four `--heuristic-tiers` requests add at most six requests to a scan, and every one of them counts against `--max-api-requests`. When one of them answers `404` because the file or rule does not exist, the scan continues. Any other error ends the scan with exit code 4.
 
 ### Stay within the API budget
 
-The scan makes about one request per merged pull request in the lookback window, plus up to three more for each pull request that touches Tier 2 files.
+The scan makes one request per merged pull request in the lookback window, plus up to four more for each pull request that touches Tier 2 files. How many pull requests touch Tier 2 files is known only after their files were read.
 
-- **Before scanning**, firmsafe checks the remaining quota. The scan stops with exit code 4 when fewer than 50 requests remain, or fewer than your `--max-api-requests` value.
+- **The window is listed first.** One request per 100 closed pull requests lists the lookback window, before any file, review, comment or commit is fetched. That shows how many merged pull requests the window holds.
+- **A long scan is reported before the fetching starts.** When the pull requests in the window may need more requests than are left, firmsafe prints a warning to standard error that starts with `[FIRMSAFE-QUOTA]`. It gives the number of merged pull requests, the requests the scan needs at least and at most, and what is left of each limit:
+  - the request budget, `--max-api-requests`;
+  - the hourly quota, which GitHub reports in the response headers of the scan's own requests.
+
+  The scan then stops with exit code 4 at the first limit it reaches. The warning tells you whether the scan cannot finish or only may not finish, and whether to raise `--max-api-requests`, to shorten the window with `--days`, or to run the scan when more of the hour's quota is left. The scan is not stopped by the warning; it runs until a limit is reached or all pull requests are read.
+- **The quota is read from the response headers** of the scan's own requests. GitHub documents the `x-ratelimit-*` headers of each response as the numbers to rely on, and says that they can differ from its `/rate_limit` endpoint, so firmsafe does not read that endpoint. Only whole numbers are read from these headers. They are used for two checks, on the endpoints that the scan itself uses:
+  - **Before any file is fetched**, the scan stops with exit code 4 when the headers report fewer than 50 requests left, or fewer than your `--max-api-requests` value. An API that sends no such headers skips this check; the scan then still stops at the first request the API refuses.
+  - **In the warning about a long scan**, as described above.
 - **During scanning**, the request count is capped at `--max-api-requests`. Reaching the cap stops the scan with exit code 4.
 - **On any HTTP error**, the scan stops immediately. firmsafe never waits and retries, so a run never hangs in a pipeline waiting for a rate limit to reset.
 - **On a slow response**, every request has a total time limit of 30 seconds, counted from the start of the request. While the response body is read, the limit is strict: a body that has not fully arrived after 30 seconds stops the scan. Before the body arrives, each wait on the connection and the headers is capped by the 15-second socket timeout and by the total limit, and the total limit is checked as soon as the headers have arrived. A connection or header phase that keeps making slow progress can therefore run past the limit. Fallback: when firmsafe cannot reach the socket of a response, the limit is checked only between chunks of the body, and one wait of up to 15 seconds can run past the limit. In every case the scan stops with exit code 4. Before the body arrives, the message is `GitHub API could not be reached`, except in two cases: a timeout from a wait that was capped by the total limit, and any failure after the limit has already passed. In those two cases the message is `GitHub API response did not arrive within the total time limit`, which is also used when the limit passes while the body is read. While the body is read, a response that arrives a few bytes at a time cannot keep the scan waiting past the limit, apart from that one fallback wait. firmsafe never waits and does not retry.
@@ -354,7 +362,7 @@ A busy repository needs a larger limit or a shorter window. For example, `--max-
 | --- | --- |
 | Large Tier 2 pull request | A merged pull request written by a person whose files in one module total at least `large_pr_net_loc` added and deleted lines, with more than one added line per 100 deleted lines. Copies then count once, as explained below. |
 | Human approval | An `APPROVED` review from a person other than the pull request author, submitted before the merge. |
-| Substantive feedback | An inline review comment from a person other than the author. Or a review from a person other than the author that requests changes, has a comment state, or has a body of at least 25 characters that is not a stock phrase. |
+| Substantive feedback | A comment from a person other than the author, whether it is an inline review comment or a comment in the conversation of the pull request. Or a review from a person other than the author that requests changes, has a comment state, or has a body of at least 25 characters that is not a stock phrase. |
 | Paired pull request | A pull request with a `paired`, `pair-programmed`, `mob` or `mob-programmed` label, or with a commit whose `Co-authored-by:` trailer names a person rather than a known AI coding tool. |
 | Ready for review | For each commit, the later of the time it was authored and the time the pull request was opened. A commit written on Friday and opened as a pull request on Monday counts as Monday. |
 
@@ -435,7 +443,7 @@ The verifier uses only the Python standard library, so it runs with no packages 
 - **Exact key lists.** Every object may contain only the keys of its kind, and required keys must be present.
 - **Types and floors.** Numbers must be numbers, integers must be integers and not `true` or `false`, thresholds and counts must respect their minimums (3 for a reported change count, 0 for folded copies), and a suppressed module must not carry any count.
 - **Allowed values.** Statuses, risk flags and policy mode must be one of the documented values, and `module_path` must be a plain directory path.
-- **No identifiers or code.** Every string in the file is scanned for line breaks, email addresses, `@handles` at the start of a value or after whitespace (a `@` inside a path, such as `packages/@acme/core`, is not a handle; a module path that starts with `@` is), 40- and 64-character hexadecimal digests such as commit hashes, and diff or code markers such as `@@`, `diff --git`, `def name(` and `SELECT`.
+- **No identifiers or code.** Every string in the file is scanned for line breaks, email addresses, `@handles` at the start of a value or after whitespace (a `@` inside a path, such as `packages/@acme/core`, is not a handle; a module path that starts with `@` is), 40- and 64-character hexadecimal digests such as commit hashes, and diff or code markers such as `@@`, `diff --git`, `def name(` and `SELECT`. Curly braces and semicolons count as code, with one exception: a module path may hold route placeholders such as `{id}` or `{session_id}`, meaning a brace pair around 1 to 64 letters, digits, `_`, `.` or `-`. That exception applies to the value of `module_path` only. Any other brace, such as an empty pair, a nested pair or a pair that holds spaces, quotes or a colon, is still refused as code, and so is a brace in every other string. A digest, an email address, a handle or code inside, next to or split over placeholders is still caught.
 - **Suppressed modules carry no numbers.** A module with a suppressed status must not have a count, a rate or a flag.
 
 When a check fails, the verifier:
@@ -464,7 +472,7 @@ GitHub includes each changed file's diff in its response. firmsafe removes the d
 
 With `--heuristic-tiers`, firmsafe also lists the file tree. It reads file paths only and never fetches file contents. The only file whose text it reads is `CODEOWNERS`, and it keeps only the path patterns from it.
 
-The scan also receives review bodies and commit messages, because it needs their length and a yes or no on co-author trailers. Only lengths, flags and timestamps remain. None of this text is written to disk, printed or logged.
+The scan also receives the text of comments, review bodies and commit messages, because it needs the length of a review body and a yes or no on co-author trailers. The text of a comment is never looked at. Only lengths, flags and timestamps remain. None of this text is written to disk, printed or logged.
 
 ### What leaves our environment?
 
@@ -544,7 +552,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 - **Approval latency is not time spent reviewing.** firmsafe measures the gap between the last commit and the approval. A reviewer who reads a change carefully and approves it soon after the final small fix looks the same as a reviewer who did not read it.
 - **Push times are inferred.** GitHub's API does not report when a commit was pushed. firmsafe uses the commit author time and the pull request creation time.
 - **Pairing needs a signal.** Pair programming is recognized only by labels and co-author trailers. Unmarked pair work is not recognized.
-- **General conversation comments do not count.** Only inline review comments count as feedback. Comments in the pull request conversation do not.
+- **Every comment counts the same.** A comment from a person other than the author counts as feedback, whether it is an inline review comment or a comment in the conversation, however short it is. firmsafe does not read the comment and cannot tell a question from a note such as "done".
 - **Only merged pull requests are analyzed.** Open and closed-unmerged pull requests are ignored.
 - **Buckets follow the policy.** A broad pattern listed before specific ones merges several areas into one module. With `--heuristic-tiers`, a broad `CODEOWNERS` pattern such as `src/` covers everything under it, so folder keywords inside it are not reported separately.
 - **Heuristic signals are a starting point.** The declared and file tree signals both need a complete file tree of at most 100,000 files. When GitHub truncates the tree listing of a very large repository, or the tree cannot be read, neither is used and only the folder keywords remain. Write a `COGNITIVE.md` for a reviewed policy.
@@ -555,7 +563,8 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| Exit code 4, message about quota | Fewer than 50 API requests remain in the current hour. | Wait for the quota to reset, or use a token with more quota. |
+| A line that starts with `[FIRMSAFE-QUOTA]` | The pull requests in the window may need more requests than are left in the request budget or in the hourly quota. | Follow the advice in the line: raise `--max-api-requests`, shorten the window with `--days`, or run the scan when more of the hour's quota is left. |
+| Exit code 4, message about quota | The response headers of the scan's requests reported fewer than 50 API requests left in the current hour, or fewer than your `--max-api-requests` value. | Wait until GitHub counts again, or use a token with more quota. |
 | Exit code 4, message names the total time limit | One response did not fully arrive in time, in most cases within the 30 second limit. | Run the scan again later. The network to GitHub was slow for that one request. firmsafe never waits and retries on its own. |
 | Exit code 4, request limit reached | The repository has more merged pull requests than the limit allows. | Raise `--max-api-requests`, or shorten the window with `--days`. |
 | Exit code 4, HTTP 401 or 403 | The token is missing, expired or lacks access. | Check `GITHUB_TOKEN`. For a private repository the token must be able to read it. |
@@ -566,6 +575,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | Exit code 3, message mentions `GITHUB_REPOSITORY` | No repository was given. | Pass `--repo OWNER/REPO`. GitHub Actions sets `GITHUB_REPOSITORY` for the action. |
 | Every module is suppressed | Too few contributors or too few large Tier 2 pull requests in the window. | Scan a longer window, for example `--days 180`, or check that the Tier 2 patterns match your directories. |
 | Exit code 2 | The export failed verification. This indicates a bug. | Report it, with the rule name from the failure line. |
+| Exit code 2, failure line names `RULE_FORBIDDEN_DIFF_OR_CODE` and a module path | A module path holds text the verifier treats as code, such as a semicolon or a brace that is not part of a route placeholder. | A folder may be named after code, for example `{}` or `{{name}}`. | List Tier 2 paths in a `COGNITIVE.md` that do not include that folder. A scan with `--heuristic-tiers` cannot leave such a folder out. |
 | Exit code 2, failure line names `RULE_FORBIDDEN_HANDLE` | A module path starts with `@`. This happens when a Tier-2 module is an npm scope folder or sits directly inside one at the repository root, for example `@acme/billing`. | When the scope folder is nested, name the folder below it in a `COGNITIVE.md` Tier-2 pattern, for example `packages/@acme/billing/invoices/**`. When the scope folder is at the repository root, no pattern avoids this, because every module under it starts with `@`. |
 
 ## Development

@@ -127,8 +127,10 @@ def assess_pull_request(pr: PullRequestRecord, policy: CognitivePolicy) -> PullA
     """Measure one pull request. Rebase-safe: only author dates are used for readiness."""
     paired = is_human_paired(pr)
 
+    # Every comment from a person other than the author counts, whether it is
+    # an inline review comment or a comment in the conversation.
     feedback_times: list[datetime] = []
-    for comment in pr.inline_comments:
+    for comment in pr.inline_comments + pr.conversation_comments:
         if not comment.is_bot and comment.author_token != pr.author_token:
             feedback_times.append(comment.created_at)
     for review in pr.reviews:
@@ -303,7 +305,7 @@ def compute_module_reports(
             for review in pr.reviews:
                 if not review.is_bot:
                     tokens.add(review.reviewer_token)
-            for comment in pr.inline_comments:
+            for comment in pr.inline_comments + pr.conversation_comments:
                 if not comment.is_bot:
                     tokens.add(comment.author_token)
 

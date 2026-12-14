@@ -4,6 +4,11 @@ Standard library ``urllib`` only, and the only module in firmsafe that talks
 to the network. Diffs and file URLs are dropped from every file record as soon
 as a response is parsed. Logins are replaced by per-run pseudonymous tokens
 before anything is stored in a model.
+
+Quota numbers come from the response headers of the scan's own requests.
+GitHub documents these headers as the source to rely on and warns that its
+``/rate_limit`` endpoint can show other numbers for the same moment, so the
+scan never reads that endpoint.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from firmsafe.metrics import has_human_coauthor_trailer, is_substantive_body
 from firmsafe.models import (
@@ -65,6 +70,16 @@ PREFLIGHT_MIN_REMAINING = 50
 USER_AGENT = "firmsafe/0.1.0"
 API_VERSION = "2022-11-28"
 
+# Requests one pull request can need: its files, its reviews, its inline review
+# comments, the comments in its conversation and its commits. Used only to
+# estimate the size of a scan before the files are fetched.
+REQUESTS_PER_PULL_REQUEST = 5
+
+# The quota headers, named as GitHub sends them. Only a plain number is read
+# from each; a missing or malformed header leaves the last known numbers.
+RATE_LIMIT_HEADERS = ("x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset")
+_HEADER_NUMBER_RE = re.compile(r"[0-9]{1,15}")
+
 # A 100-item page is far below this; the cap stops a broken or hostile endpoint
 # from exhausting memory.
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
@@ -103,6 +118,114 @@ class ScanResult:
             "tier_2_merged_prs": self.tier_2_merged_prs,
             "tier_2_pr_share_pct": share,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class RateLimit:
+    """What the response headers say about the quota of the endpoints in use.
+
+    The values are whole numbers read from GitHub's three quota headers of the
+    latest response. ``reset`` is the time, in seconds since the epoch, at
+    which GitHub starts counting again. Nothing else from a header is kept.
+    """
+
+    limit: int
+    remaining: int
+    reset: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ListedPullRequest:
+    """One merged pull request of the window, as far as the listing shows it.
+
+    The author is already a pseudonymous token; the login string is dropped
+    as soon as the listing has been read.
+    """
+
+    number: int
+    created_at: datetime
+    merged_at: datetime
+    author_token: str
+    labels: tuple[str, ...]
+    in_metrics_window: bool
+
+
+def _reset_time(reset: int) -> str:
+    """When GitHub starts counting again, as ``HH:MM UTC``, or an empty string.
+
+    The value comes from a response header and is printed only as clock time.
+    A value outside what a date can hold is not printed at all.
+    """
+    try:
+        return datetime.fromtimestamp(reset, timezone.utc).strftime("%H:%M UTC")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def long_scan_warning(
+    pull_requests: int, requests_used: int, max_api_requests: int, rate_limit: RateLimit | None
+) -> str | None:
+    """The warning for a scan that may not fit its limits, or None when it fits.
+
+    After the listing, every pull request still needs its files fetched, which
+    takes one request. A pull request that then turns out to touch Tier 2
+    files needs up to four more: reviews, inline review comments, the comments
+    of its conversation and its commits. That is known only once its files
+    are read, so the scan needs at least the lower and at most the upper
+    number given here, apart from a few requests for pull requests whose
+    listing takes more than one page.
+
+    Two limits can stop the scan: what is left of the request budget
+    (``--max-api-requests``) and the hourly quota that GitHub's response
+    headers report for the endpoints in use. The scan cannot finish when the
+    lower number passes a limit, and may not finish when the upper number
+    does. The quota numbers are those of the latest response, so requests
+    already made are not counted again.
+    """
+    if pull_requests <= 0:
+        return None  # nothing is left to fetch
+    least = pull_requests
+    most = pull_requests * REQUESTS_PER_PULL_REQUEST
+
+    budget_left = max_api_requests - requests_used
+    budget_blocks = most > budget_left
+    quota = rate_limit
+    quota_blocks = quota is not None and most > quota.remaining
+    if not (budget_blocks or quota_blocks):
+        return None
+
+    certain = least > budget_left or (quota is not None and least > quota.remaining)
+    lead = "This scan cannot finish within its limits." if certain else "This scan may not finish within its limits."
+    count = (
+        f"{pull_requests} merged pull request{'s' if pull_requests != 1 else ''} in the window "
+        f"{'need' if pull_requests != 1 else 'needs'}"
+    )
+    if certain:
+        size = f"{count} at least {least} API requests."
+    else:
+        size = f"{count} between {least} and {most} API requests."
+
+    limits = []
+    if budget_blocks:
+        left = f"{budget_left} request{'s' if budget_left != 1 else ''} {'are' if budget_left != 1 else 'is'}"
+        limits.append(f"Only {left} left in the request budget of {max_api_requests}")
+    if quota_blocks:
+        hour = _reset_time(quota.reset)
+        when = f" (counting starts again at {hour})" if hour else ""
+        limits.append(
+            f"GitHub has only {quota.remaining} of {quota.limit} requests per hour left for these "
+            f"endpoints{when}"
+        )
+    outcome = "The scan stops with exit code 4 at the first limit reached."
+
+    if budget_blocks:
+        advice = "Raise --max-api-requests, or shorten the window with --days to need fewer requests."
+    elif most <= quota.limit:
+        # The scan would fit in a full hour; only the part already used is in the way.
+        advice = "Run the scan again when more of the hour's quota is left, or shorten the window with --days."
+    else:
+        advice = "Shorten the window with --days to need fewer requests."
+    return f"{lead} {size} {' and '.join(limits)}. {outcome} {advice}"
 
 
 def parse_github_time(value: object, what: str) -> datetime | None:
@@ -208,6 +331,16 @@ def _codeowners_text(document: Any) -> str:
         return ""
 
 
+def _labels(item: dict[str, Any]) -> tuple[str, ...]:
+    """The label names of a listed pull request."""
+    labels = item.get("labels")
+    if not isinstance(labels, list):
+        return ()
+    return tuple(
+        label["name"] for label in labels if isinstance(label, dict) and isinstance(label.get("name"), str)
+    )
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse every redirect, so the token is never re-sent to another URL."""
 
@@ -276,6 +409,8 @@ class GitHubClient:
         self.timeout_sec = float(timeout_sec)
         self.total_timeout_sec = float(total_timeout_sec)
         self.requests_used: int = 0
+        # The quota numbers of the latest response, as described in RateLimit.
+        self.rate_limit: RateLimit | None = None
         self._opener = build_opener()
 
     def __repr__(self) -> str:
@@ -369,6 +504,7 @@ class GitHubClient:
                         link = headers.get("Link") or ""
                     except AttributeError:
                         link = ""
+                    self._read_rate_limit(headers)
             # A connection that fails while the body is read ends the scan like any
             # other read failure, with fixed text and no traceback.
             except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
@@ -389,6 +525,23 @@ class GitHubClient:
     def _seconds_left(self, started: float) -> float:
         """Time left in the total time limit of a request started at ``started``."""
         return self.total_timeout_sec - (monotonic() - started)
+
+    def _read_rate_limit(self, headers: Any) -> None:
+        """Keep the quota numbers that the latest response reported.
+
+        A header is used only when it is a plain number. When any of the three
+        is missing or malformed, the numbers of the previous response stand.
+        """
+        numbers = []
+        for name in RATE_LIMIT_HEADERS:
+            try:
+                raw = headers.get(name)
+            except AttributeError:
+                return
+            if not isinstance(raw, str) or not _HEADER_NUMBER_RE.fullmatch(raw.strip()):
+                return
+            numbers.append(int(raw.strip()))
+        self.rate_limit = RateLimit(*numbers)
 
     def _read_body(self, response: Any, started: float) -> bytes:
         """Read the whole response body in chunks, or stop at the total time limit.
@@ -479,21 +632,25 @@ class GitHubClient:
             url = f"{url}/{number}/{resource}"
         return url + f"?per_page={PER_PAGE}"
 
-    # --- Step 0: preflight ---------------------------------------------------
+    # --- Step 0: quota check ---------------------------------------------------
 
-    def check_rate_limit(self) -> int:
-        """Abort before scanning when the remaining quota is too small."""
-        data, _ = self._get_page(self.base_url + "/rate_limit")
-        try:
-            remaining = data["resources"]["core"]["remaining"]
-        except (KeyError, TypeError):
-            raise ApiBudgetError("GitHub API returned an unreadable rate limit") from None
-        if isinstance(remaining, bool) or not isinstance(remaining, int):
-            raise ApiBudgetError("GitHub API returned an unreadable rate limit")
+    def check_rate_limit(self) -> None:
+        """Abort when the endpoints in use report too little quota left.
+
+        The numbers are those of the latest response, read by
+        ``_read_rate_limit``. GitHub documents its response headers as the
+        source to rely on and warns that they can differ from the
+        ``/rate_limit`` endpoint, so the scan sends no request to that
+        endpoint. Without quota headers, as from an API that sends none,
+        nothing is checked here; the scan then still stops at the first
+        request GitHub refuses.
+        """
+        quota = self.rate_limit
+        if quota is None:
+            return
         min_required = min(PREFLIGHT_MIN_REMAINING, self.max_api_requests)
-        if remaining < min_required:
-            raise ApiBudgetError(f"Insufficient GitHub API quota remaining ({remaining} < {min_required}).")
-        return remaining
+        if quota.remaining < min_required:
+            raise ApiBudgetError(f"Insufficient GitHub API quota remaining ({quota.remaining} < {min_required}).")
 
     # --- No-setup discovery --------------------------------------------------
 
@@ -550,8 +707,21 @@ class GitHubClient:
 
     # --- Step 1: the scan loop ----------------------------------------------
 
-    def scan(self, repo: str, policy: CognitivePolicy, now: datetime | None = None) -> ScanResult:
-        """List merged pull requests and build scrubbed, pseudonymized records."""
+    def scan(
+        self,
+        repo: str,
+        policy: CognitivePolicy,
+        now: datetime | None = None,
+        warn: Callable[[str], None] | None = None,
+    ) -> ScanResult:
+        """List merged pull requests and build scrubbed, pseudonymized records.
+
+        The window is listed first. That takes one request per 100 closed pull
+        requests and tells how many merged pull requests the window holds,
+        before any file, review, comment or commit is fetched. A scan that
+        then looks too long for its limits is reported through ``warn``
+        before that fetching starts.
+        """
         owner, name = split_repo_slug(repo)
         moment = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
         metrics_cutoff = moment - timedelta(days=policy.window_days)
@@ -561,82 +731,63 @@ class GitHubClient:
         bots = policy.exclusions.bot_authors
         exclusions = policy.exclusions.generated_and_lockfiles
 
-        self.check_rate_limit()
         policy = self.discover(owner, name, policy)
 
         records: list[PullRequestRecord] = []
         analyzed = 0
-        skipped = 0
         tier_two = 0
 
-        listing = (
-            f"{self.base_url}{self._endpoint(owner, name)}"
-            f"&state=closed&sort=updated&direction=desc"
+        # Step 1a: list the window.
+        window, skipped = self._list_window(
+            owner, name, privacy_cutoff, metrics_cutoff, pseudonymizer, bots
         )
-        url: str | None = listing
-        stop = False
-        while url and not stop:
-            page, url = self._get_page(url)
-            if not isinstance(page, list):
-                raise ApiBudgetError("GitHub API returned an unexpected response shape")
-            for item in page:
-                if not isinstance(item, dict):
-                    raise ApiBudgetError("GitHub API returned an unreadable pull request")
-                updated_at = parse_github_time(item.get("updated_at"), "pull request update")
-                if updated_at is None or updated_at < privacy_cutoff:
-                    # Newest first: nothing older can be inside the window.
-                    stop = True
-                    break
-                merged_at = parse_github_time(item.get("merged_at"), "merge")
-                if merged_at is None or merged_at < privacy_cutoff:
-                    continue
-                in_metrics_window = merged_at >= metrics_cutoff
-                author = _user(item)
-                if author is None or is_bot_account(author[0], author[1], bots):
-                    # An account GitHub does not name is not counted as a person.
-                    if in_metrics_window:
-                        skipped += 1
-                    continue
 
-                number = _number(item)
-                files = self._fetch_files(owner, name, number)
-                kept = tuple(f for f in files if not is_excluded(f.filename, exclusions))
-                if not kept:
-                    if in_metrics_window:
-                        skipped += 1
-                    continue
-                modules = group_files_by_module(kept, policy)
-                if not modules:
-                    # Fast skip: no Tier-2 file, so reviews, comments and commits are not fetched.
-                    if in_metrics_window:
-                        analyzed += 1
-                    continue
+        # Step 1b: say so when the scan looks too long for its limits.
+        warning = long_scan_warning(len(window), self.requests_used, self.max_api_requests, self.rate_limit)
+        if warning is not None and warn is not None:
+            try:
+                warn(warning)
+            except Exception:
+                # A warning that cannot be shown must not stop the scan.
+                pass
 
-                reviews = self._fetch_reviews(owner, name, number, pseudonymizer, bots)
-                comments = self._fetch_comments(owner, name, number, pseudonymizer, bots)
-                commits = self._fetch_commits(owner, name, number) if in_metrics_window else ()
-                created_at = parse_github_time(item.get("created_at"), "pull request creation") or merged_at
-                labels = tuple(
-                    label["name"]
-                    for label in item.get("labels", ())
-                    if isinstance(label, dict) and isinstance(label.get("name"), str)
-                )
-                records.append(
-                    PullRequestRecord(
-                        created_at=created_at,
-                        merged_at=merged_at,
-                        author_token=pseudonymizer.token(author[0]),
-                        is_bot_author=False,
-                        labels=labels,
-                        files=kept,
-                        reviews=reviews,
-                        inline_comments=comments,
-                        commits=commits,
-                    )
-                )
-                if in_metrics_window:
+        # Step 1c: fetch the files of each pull request and, for a Tier-2 one,
+        # its reviews, both kinds of comments and its commits.
+        for item in window:
+            files = self._fetch_files(owner, name, item.number)
+            kept = tuple(f for f in files if not is_excluded(f.filename, exclusions))
+            if not kept:
+                if item.in_metrics_window:
+                    skipped += 1
+                continue
+            modules = group_files_by_module(kept, policy)
+            if not modules:
+                # Fast skip: no Tier-2 file, so reviews, comments and commits are not fetched.
+                if item.in_metrics_window:
                     analyzed += 1
-                    tier_two += 1
+                continue
+
+            reviews = self._fetch_reviews(owner, name, item.number, pseudonymizer, bots)
+            comments = self._fetch_comments(owner, name, item.number, pseudonymizer, bots)
+            conversation = self._fetch_conversation_comments(owner, name, item.number, pseudonymizer, bots)
+            commits = self._fetch_commits(owner, name, item.number) if item.in_metrics_window else ()
+            records.append(
+                PullRequestRecord(
+                    created_at=item.created_at,
+                    merged_at=item.merged_at,
+                    author_token=item.author_token,
+                    is_bot_author=False,
+                    labels=item.labels,
+                    files=kept,
+                    reviews=reviews,
+                    inline_comments=comments,
+                    commits=commits,
+                    conversation_comments=conversation,
+                )
+            )
+            if item.in_metrics_window:
+                analyzed += 1
+                tier_two += 1
 
         return ScanResult(
             records=tuple(records),
@@ -649,6 +800,67 @@ class GitHubClient:
             requests_used=self.requests_used,
             policy=policy,
         )
+
+    def _list_window(
+        self,
+        owner: str,
+        repo: str,
+        privacy_cutoff: datetime,
+        metrics_cutoff: datetime,
+        pseudonymizer: EphemeralPseudonymizer,
+        bots: tuple[str, ...],
+    ) -> tuple[tuple[_ListedPullRequest, ...], int]:
+        """List the merged pull requests of the contributor window.
+
+        The listing is walked newest first and stops at the first pull request
+        updated before the window. The quota of the endpoints in use is checked
+        after every page of the listing, before the scan goes further.
+
+        Returns the pull requests merged inside the window and written by
+        people, each with its author already replaced by a pseudonymous token,
+        and the number of those in the scan window that were skipped because
+        a bot wrote them or because GitHub names no account for them.
+        """
+        window: list[_ListedPullRequest] = []
+        skipped = 0
+        url: str | None = (
+            f"{self.base_url}{self._endpoint(owner, repo)}" f"&state=closed&sort=updated&direction=desc"
+        )
+        while url:
+            page, url = self._get_page(url)
+            if not isinstance(page, list):
+                raise ApiBudgetError("GitHub API returned an unexpected response shape")
+            for item in page:
+                if not isinstance(item, dict):
+                    raise ApiBudgetError("GitHub API returned an unreadable pull request")
+                updated_at = parse_github_time(item.get("updated_at"), "pull request update")
+                if updated_at is None or updated_at < privacy_cutoff:
+                    # Newest first: nothing older can be inside the window.
+                    return tuple(window), skipped
+                merged_at = parse_github_time(item.get("merged_at"), "merge")
+                if merged_at is None or merged_at < privacy_cutoff:
+                    continue
+                in_metrics_window = merged_at >= metrics_cutoff
+                author = _user(item)
+                if author is None or is_bot_account(author[0], author[1], bots):
+                    # An account GitHub does not name is not counted as a person.
+                    if in_metrics_window:
+                        skipped += 1
+                    continue
+                window.append(
+                    _ListedPullRequest(
+                        number=_number(item),
+                        created_at=parse_github_time(item.get("created_at"), "pull request creation") or merged_at,
+                        merged_at=merged_at,
+                        author_token=pseudonymizer.token(author[0]),
+                        labels=_labels(item),
+                        in_metrics_window=in_metrics_window,
+                    )
+                )
+            # Every listing page carries the quota numbers of the endpoints in
+            # use, so a scan that cannot fit stops before any files are fetched.
+            self.check_rate_limit()
+        return tuple(window), skipped
 
     # --- Sub-resources -------------------------------------------------------
 
@@ -669,7 +881,8 @@ class GitHubClient:
                         filename=filename,
                         additions=_count(item.get("additions")),
                         deletions=_count(item.get("deletions")),
-                        status=str(item.get("status") or "modified"),
+                        # Only a status word is kept; any other value counts as a change.
+                        status=item.get("status") if isinstance(item.get("status"), str) and item.get("status") else "modified",
                     )
                 )
         return tuple(files)
@@ -702,16 +915,20 @@ class GitHubClient:
                 )
         return tuple(events)
 
-    def _fetch_comments(
-        self, owner: str, repo: str, number: int, pseudonymizer: EphemeralPseudonymizer, bots: tuple[str, ...]
+    def _comment_events(
+        self, first_url: str, pseudonymizer: EphemeralPseudonymizer, bots: tuple[str, ...], what: str
     ) -> tuple[CommentEvent, ...]:
+        """Read one list of comments into events: author token, time, bot flag.
+
+        The comment text is never looked at.
+        """
         events: list[CommentEvent] = []
-        for page in self._pages(self.base_url + self._endpoint(owner, repo, number, "comments")):
+        for page in self._pages(first_url):
             for item in page:
                 if not isinstance(item, dict):
-                    raise ApiBudgetError("GitHub API returned an unreadable comment")
+                    raise ApiBudgetError(f"GitHub API returned an unreadable {what}")
                 commenter = _user(item)
-                created_at = parse_github_time(item.get("created_at"), "comment")
+                created_at = parse_github_time(item.get("created_at"), what)
                 if commenter is None or created_at is None:
                     continue
                 events.append(
@@ -722,6 +939,34 @@ class GitHubClient:
                     )
                 )
         return tuple(events)
+
+    def _fetch_comments(
+        self, owner: str, repo: str, number: int, pseudonymizer: EphemeralPseudonymizer, bots: tuple[str, ...]
+    ) -> tuple[CommentEvent, ...]:
+        """Inline review comments: those attached to a line of a changed file."""
+        return self._comment_events(
+            self.base_url + self._endpoint(owner, repo, number, "comments"),
+            pseudonymizer,
+            bots,
+            "comment",
+        )
+
+    def _fetch_conversation_comments(
+        self, owner: str, repo: str, number: int, pseudonymizer: EphemeralPseudonymizer, bots: tuple[str, ...]
+    ) -> tuple[CommentEvent, ...]:
+        """Comments in the conversation of the pull request.
+
+        GitHub serves them from the issue endpoint of the pull request. They
+        are the comments that are not attached to a changed line, such as a
+        question or a note from a reviewer in the discussion below the
+        description.
+        """
+        return self._comment_events(
+            f"{self.base_url}/repos/{owner}/{repo}/issues/{number}/comments?per_page={PER_PAGE}",
+            pseudonymizer,
+            bots,
+            "conversation comment",
+        )
 
     def _fetch_commits(self, owner: str, repo: str, number: int) -> tuple[CommitEvent, ...]:
         events: list[CommitEvent] = []

@@ -11,7 +11,7 @@ import pytest
 from conftest import make_file
 
 from firmsafe import policy
-from firmsafe.models import BASIS_CODEOWNERS, PolicyConfigError, PrivacyConfig, ThresholdsConfig
+from firmsafe.models import BASIS_CODEOWNERS, BASIS_KEYWORD, PolicyConfigError, PrivacyConfig, ThresholdsConfig, TierRule
 from firmsafe.policy import (
     DEFAULT_GENERATED_AND_LOCKFILES,
     DEFAULT_HEURISTIC_TIER2_PATTERNS,
@@ -211,6 +211,59 @@ def test_heuristic_module_path_uses_first_keyword_directory():
     assert assign_module("auth/jwt.py", rules) == "auth"
     assert assign_module("services/billing2/a.py", rules) == "services/billing2"
     assert assign_module("services/deploy/x.py", rules) is None
+
+
+def test_folder_keywords_match_in_any_letter_case_and_keep_the_spelling_of_the_repository():
+    rules = heuristic_policy().tier_2_rules
+    assert assign_module("src/Shop/Component/Payment/Controller/CaptureController.php", rules) == (
+        "src/Shop/Component/Payment"
+    )
+    assert assign_module("src/Shop/Component/Payment/x.php", rules) == "src/Shop/Component/Payment"
+    assert assign_module("src/Security/Auth/Token.php", rules) == "src/Security/Auth"
+    assert assign_module("app/MIGRATIONS/001_init.py", rules) == "app/MIGRATIONS"
+    assert assign_module("services/Billing/stripe/charge.py", rules) == "services/Billing"
+    assert assign_module("services/BILLING/a.py", rules) == "services/BILLING"
+    # The first folder with the keyword counts, whatever its letter case.
+    assert assign_module("src/Payments/Api/payment.js", rules) == "src/Payments"
+    # A letter that only looks like an ASCII one is not the keyword, and a word
+    # that merely contains other letters of it is not either.
+    assert assign_module("\u0430uth/jwt.py", rules) is None
+    assert assign_module("src/Shop/Component/Channel/Model/x.php", rules) is None
+    assert assign_module("src/Shop/Component/Core/x.php", rules) is None
+
+
+def test_only_the_built_in_keywords_match_in_any_letter_case():
+    # A pattern from a policy file or a declaration matches as it is written.
+    explicit = (make_tier_rule("services/Billing/**"),)
+    assert assign_module("services/Billing/a.py", explicit) == "services/Billing"
+    assert assign_module("services/billing/a.py", explicit) is None
+    declared = (make_tier_rule("src/Payments/**", BASIS_CODEOWNERS),)
+    assert assign_module("src/payments/a.py", declared) is None
+    wildcard = (make_tier_rule("**/Migrations/**", BASIS_CODEOWNERS),)
+    assert assign_module("db/migrations/001.sql", wildcard) is None
+    assert assign_module("db/Migrations/001.sql", wildcard) == "db/Migrations"
+    # A keyword rule built without the flag stays case-sensitive, like every other rule.
+    plain = tuple(make_tier_rule(p, BASIS_KEYWORD) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS)
+    assert assign_module("src/Shop/Component/Payment/x.php", plain) is None
+    assert assign_module("src/Shop/Component/payment/x.py", plain) == "src/Shop/Component/payment"
+
+
+def test_keyword_rules_say_that_they_ignore_letter_case():
+    keywords = heuristic_policy().tier_2_rules
+    assert all(rule.basis == BASIS_KEYWORD and rule.ignore_case is True for rule in keywords)
+    assert all(rule.regex.flags & re.IGNORECASE and rule.regex.flags & re.ASCII for rule in keywords)
+    literal = make_tier_rule("services/billing/**")
+    assert literal.ignore_case is False and not literal.regex.flags & re.IGNORECASE
+    pattern = re.compile("^a/.+$")
+    with pytest.raises(ValueError, match="ignore_case"):
+        TierRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case=True)
+    with pytest.raises(ValueError, match="ignore_case"):
+        TierRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case="yes")
+    with pytest.raises(PolicyConfigError, match="ignore_case"):
+        compile_glob("**/*auth*/**", "yes")
+    # One pattern, two spellings of the flag: both are compiled and kept apart.
+    assert compile_glob("**/*auth*/**") is compile_glob("**/*auth*/**")
+    assert compile_glob("**/*auth*/**", ignore_case=True) is not compile_glob("**/*auth*/**")
 
 
 def test_first_matching_rule_decides():
