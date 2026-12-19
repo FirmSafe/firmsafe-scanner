@@ -27,6 +27,7 @@ from firmsafe.policy import load_policy
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 YOURS_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "yours"
+LICENSE_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "licenses"
 
 
 def by_package(result: YoursLaneResult) -> dict[str, str]:
@@ -231,11 +232,56 @@ def test_license_expression_and_alias_classification():
         YOURS_RULE_COPYLEFT_DENY,
         "GPL-3.0-or-later",
     )
-    assert yours.classify_license("MIT OR GPL-3.0-only")[0] is None
+    assert yours.classify_license("MIT OR GPL-3.0-only") == (
+        YOURS_RULE_COPYLEFT_DENY,
+        "GPL-3.0-only",
+    )
     assert yours.classify_license("MIT AND GPL-3.0-only")[0] == YOURS_RULE_COPYLEFT_DENY
     assert yours.classify_license("LGPL-3.0-or-later")[0] == YOURS_RULE_COPYLEFT_WARN
     assert yours.classify_license("")[0] == YOURS_RULE_UNKNOWN_LICENSE
     assert yours.classify_license("Proprietary")[0] == YOURS_RULE_UNKNOWN_LICENSE
+    assert yours.classify_license("Ruby") == (None, "Ruby")
+    assert yours.classify_license("ruby") == (None, "Ruby")
+    assert yours.classify_license("Commercial") == (None, "Commercial")
+    assert yours.classify_license("Apache License (2.0)") == (None, "Apache-2.0")
+    assert yours.classify_license("(LGPL-3.0-only) OR (Commercial)") == (
+        YOURS_RULE_COPYLEFT_WARN,
+        "LGPL-3.0-only",
+    )
+    assert yours.classify_license("(Commercial) OR (LGPL-3.0-only)") == (
+        YOURS_RULE_COPYLEFT_WARN,
+        "LGPL-3.0-only",
+    )
+    assert yours.classify_license("(Ruby) OR (BSD-2-Clause)")[0] is None
+    # Registry text is untrusted: only an exact known name or id becomes canonical,
+    # and anything attached to it stays unknown without being echoed.
+    for raw in (
+        "Apache License (2.0) trailing",
+        "Apache License (2.0); import os",
+        "MIT; import os",
+        "Apache License (2.0)\n<script>",
+        "PRIVATE-REGISTRY-TOKEN",
+    ):
+        rule, spdx_id = yours.classify_license(raw)
+        assert rule == YOURS_RULE_UNKNOWN_LICENSE
+        assert spdx_id == "UNKNOWN"
+
+
+def test_registry_license_fixture_classifies_names_and_dual_licenses():
+    result = yours.scan_paths([], sbom_paths=[LICENSE_FIXTURES / "registry-licenses.cdx.json"])
+    found = {f.package_name: (f.rule_id, f.spdx_id) for f in result.findings}
+    assert "gem-ruby" not in found
+    assert "gem-ruby-lower" not in found
+    assert "gem-apache-name" not in found
+    assert "gem-commercial" not in found
+    assert "gem-ruby-or-bsd" not in found
+    assert found["gem-lgpl-or-commercial"] == (YOURS_RULE_COPYLEFT_WARN, "LGPL-3.0-only")
+    assert found["gem-mit-or-gpl"] == (YOURS_RULE_COPYLEFT_DENY, "GPL-3.0-or-later")
+    assert found["gem-untrusted-name"] == (YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN")
+    assert found["gem-missing"] == (YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN")
+    receipt = json.dumps(result.to_receipt())
+    assert "PRIVATE-TOKEN-123" not in receipt
+    assert "Apache License (2.0)" not in receipt
 
 
 def test_manifests_without_license_metadata_do_not_emit_unknown_noise(tmp_path):

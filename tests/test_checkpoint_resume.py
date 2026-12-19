@@ -18,6 +18,7 @@ from firmsafe.policy import heuristic_policy, policy_from_mapping
 from firmsafe.vcs.checkpoint import (
     CHECKPOINT_KEYS,
     load_checkpoint,
+    policy_fingerprint,
     save_checkpoint,
 )
 from test_ingest_github import NOW, FakeGitHub, api_file, api_pr
@@ -42,6 +43,49 @@ POLICY = policy_from_mapping(
         "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
     }
 )
+
+def v2_mapping() -> dict:
+    return {
+        "schema_version": "0.2.0",
+        "mode": "internal",
+        "policy_owner": "team",
+        "org_profile": {
+            "region": "EU",
+            "sector": "fintech",
+            "data_classes": ["pii"],
+            "frameworks": ["ISO_27001_2022", "SOC_2", "GDPR"],
+        },
+        "tier_2_paths": ["services/billing/**"],
+        "oversight": {
+            "enabled": True,
+            "window_days": 90,
+            "compare_previous_window": True,
+            "large_pr_min_net_loc": 150,
+            "fast_approval_max_min": 2.5,
+            "min_contributors_k": 4,
+            "min_large_prs_n": 5,
+            "contributor_window_days": 270,
+        },
+        "yours_ip_hygiene": {
+            "enabled": True,
+            "copyleft_deny": ["GPL-3.0-only"],
+            "copyleft_warn": ["MPL-2.0"],
+            "check_source_maps": False,
+        },
+        "safe_compliance": {
+            "enabled": True,
+            "trigger_scope": "all_code",
+            "max_llm_files_per_pr": 3,
+            "max_diff_chars_per_file": 1000,
+            "post_inline_comments": True,
+            "block_on_severity": "high",
+            "comment_language": "de",
+        },
+        "lanes": ["oversight", "yours", "safe"],
+    }
+
+
+V2_POLICY = policy_from_mapping(v2_mapping(), notes="Policy context notes for the resumed scan.")
 
 DIFF_SECRET = "SECRET_DIFF_CONTENT_MUST_NOT_APPEAR"
 REVIEW_SECRET = "SECRET_REVIEW_BODY_MUST_NOT_APPEAR"
@@ -337,6 +381,110 @@ def test_unterminated_checkpoint_from_a_safe_lane_off_scan_holds_no_patch(tmp_pa
         for file_entry in record["files"]:
             assert set(file_entry) == {"filename", "additions", "deletions", "status"}
     assert DIFF_SECRET not in checkpoint.read_text(encoding="utf-8")
+
+
+def test_policy_fingerprint_changes_when_previously_dropped_parts_differ():
+    base = policy_fingerprint(V2_POLICY)
+    mutations = [
+        lambda data: data["org_profile"].__setitem__("frameworks", ["DORA"]),
+        lambda data: data["org_profile"].__setitem__("data_classes", []),
+        lambda data: data["org_profile"].__setitem__("region", "US"),
+        lambda data: data["oversight"].__setitem__("compare_previous_window", False),
+        lambda data: data["oversight"].__setitem__("enabled", False),
+        lambda data: data["yours_ip_hygiene"].__setitem__("copyleft_warn", ["BUSL-1.1"]),
+        lambda data: data["yours_ip_hygiene"].__setitem__("check_source_maps", True),
+        lambda data: data["safe_compliance"].__setitem__("block_on_severity", "none"),
+        lambda data: data["safe_compliance"].__setitem__("enabled", False),
+        lambda data: data.__setitem__("lanes", ["oversight"]),
+        lambda data: data.__setitem__("mode", "diligence"),
+    ]
+    for mutate in mutations:
+        changed = copy.deepcopy(v2_mapping())
+        mutate(changed)
+        assert policy_fingerprint(policy_from_mapping(changed)) != base
+    assert policy_fingerprint(policy_from_mapping(v2_mapping(), notes="other notes")) != base
+
+
+def test_resumed_scan_restores_the_complete_policy(tmp_path, fake):
+    make_prs(fake)
+    checkpoint = tmp_path / "v2-policy.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=6).scan(
+            "acme/shop", V2_POLICY, now=NOW, checkpoint_file=checkpoint
+        )
+    saved = load_checkpoint(checkpoint)
+    assert saved is not None
+    assert saved.effective_policy.org_profile.frameworks == (
+        "ISO_27001_2022",
+        "SOC_2",
+        "GDPR",
+    )
+    assert saved.effective_policy.oversight is not None
+    assert saved.effective_policy.oversight.compare_previous_window is True
+
+    resumed = client(max_api_requests=100).scan(
+        "acme/shop", V2_POLICY, now=NOW, checkpoint_file=checkpoint
+    )
+    assert not checkpoint.exists()
+    assert resumed.policy.schema_version == V2_POLICY.schema_version
+    assert resumed.policy.mode == V2_POLICY.mode
+    assert resumed.policy.org_profile == V2_POLICY.org_profile
+    assert resumed.policy.oversight == V2_POLICY.oversight
+    assert resumed.policy.yours_ip_hygiene == V2_POLICY.yours_ip_hygiene
+    assert resumed.policy.safe_compliance == V2_POLICY.safe_compliance
+    assert resumed.policy.lanes == V2_POLICY.lanes
+    assert resumed.policy.context_notes == V2_POLICY.context_notes
+    assert policy_fingerprint(resumed.policy) == policy_fingerprint(V2_POLICY)
+
+
+def test_v020_checkpoint_without_the_complete_policy_exits_3(
+    tmp_path, fake, monkeypatch, capsys
+):
+    make_prs(fake)
+    checkpoint = tmp_path / "old-checkpoint.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=6).scan(
+            "acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint
+        )
+    payload = checkpoint_payload(checkpoint)
+    old_keys = (
+        "spec_version",
+        "policy_owner",
+        "window_days",
+        "policy_mode",
+        "privacy",
+        "thresholds",
+        "tier_2_rules",
+        "exclusions",
+    )
+    payload["effective_policy"] = {
+        key: payload["effective_policy"][key] for key in old_keys
+    }
+    checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+    policy_file = tmp_path / "COGNITIVE.md"
+    policy_file.write_text(POLICY_TEXT, encoding="utf-8")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_API_URL", raising=False)
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    code = cli.main(
+        [
+            "scan",
+            "--repo",
+            "acme/shop",
+            "--policy",
+            str(policy_file),
+            "--out-json",
+            str(tmp_path / "summary.json"),
+            "--out-md",
+            str(tmp_path / "report.md"),
+            "--checkpoint-file",
+            str(checkpoint),
+        ]
+    )
+    assert code == 3
+    assert checkpoint.exists()
+    assert not (tmp_path / "summary.json").exists()
+    assert not (tmp_path / "report.md").exists()
 
 
 def test_save_checkpoint_refuses_a_symlink_target(tmp_path, fake):

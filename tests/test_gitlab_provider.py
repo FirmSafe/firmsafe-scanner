@@ -566,6 +566,75 @@ def test_gitlab_scan_checkpoint_resume_continues_without_listing_again(tmp_path,
     )
 
 
+def test_gitlab_scan_checkpoint_resume_keeps_the_complete_policy(tmp_path, gitlab):
+    policy = policy_from_mapping(
+        {
+            "schema_version": "0.2.0",
+            "mode": "internal",
+            "policy_owner": "team",
+            "org_profile": {
+                "region": "EU",
+                "sector": "fintech",
+                "data_classes": ["pii"],
+                "frameworks": ["ISO_27001_2022", "SOC_2", "GDPR"],
+            },
+            "tier_2_paths": ["services/billing/**"],
+            "oversight": {
+                "enabled": True,
+                "window_days": 90,
+                "compare_previous_window": True,
+                "large_pr_min_net_loc": 150,
+                "fast_approval_max_min": 2.5,
+                "min_contributors_k": 4,
+                "min_large_prs_n": 5,
+                "contributor_window_days": 180,
+            },
+            "yours_ip_hygiene": {
+                "enabled": True,
+                "copyleft_deny": ["GPL-3.0-only"],
+                "copyleft_warn": ["MPL-2.0"],
+                "check_source_maps": False,
+            },
+            "safe_compliance": {
+                "enabled": True,
+                "trigger_scope": "all_code",
+                "max_llm_files_per_pr": 3,
+                "max_diff_chars_per_file": 1000,
+                "post_inline_comments": True,
+                "block_on_severity": "high",
+                "comment_language": "de",
+            },
+            "lanes": ["oversight", "yours", "safe"],
+        },
+        notes="Policy context notes for the resumed GitLab scan.",
+    )
+    checkpoint = tmp_path / "cp-v2.json"
+    with pytest.raises(ApiBudgetError):
+        make_provider(gitlab, max_api_requests=3, policy=policy).scan(
+            policy, now=parse_gitlab_time(NOW, "now"), checkpoint_file=checkpoint
+        )
+    saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert saved["effective_policy"]["org_profile"]["frameworks"] == [
+        "ISO_27001_2022",
+        "SOC_2",
+        "GDPR",
+    ]
+    assert saved["effective_policy"]["oversight"]["compare_previous_window"] is True
+
+    resumed = make_provider(gitlab, max_api_requests=100, policy=policy).scan(
+        policy, now=parse_gitlab_time(NOW, "now"), checkpoint_file=checkpoint
+    )
+    assert not checkpoint.exists()
+    assert resumed.policy.schema_version == policy.schema_version
+    assert resumed.policy.mode == policy.mode
+    assert resumed.policy.org_profile == policy.org_profile
+    assert resumed.policy.oversight == policy.oversight
+    assert resumed.policy.yours_ip_hygiene == policy.yours_ip_hygiene
+    assert resumed.policy.safe_compliance == policy.safe_compliance
+    assert resumed.policy.lanes == policy.lanes
+    assert resumed.policy.context_notes == policy.context_notes
+
+
 @pytest.mark.parametrize(
     "url",
     [
