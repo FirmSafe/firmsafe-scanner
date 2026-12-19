@@ -1,4 +1,4 @@
-# firmsafe
+# FirmSafe Scanner
 
 **Find out where large pull requests to critical code are merged without a real review.**
 
