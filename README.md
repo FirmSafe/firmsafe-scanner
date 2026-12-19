@@ -56,7 +56,7 @@ jobs:
           fetch-depth: 1
 
       - name: Scan review depth
-        uses: firmsafe/firmsafe@<FULL_40_HEX_COMMIT> # firmsafe v0.2.0, pinned to a commit
+        uses: FirmSafe/firmsafe-scanner@<FULL_40_HEX_COMMIT> # firmsafe v0.2.0, pinned to a commit
         with:
           policy: COGNITIVE.md
           days: 90
@@ -75,7 +75,7 @@ Pin `FIRMSAFE_VERSION` to the full 40-character commit hash of the firmsafe rele
 You need Python 3.11 or newer and a GitHub token with read access to the repository.
 
 ```bash
-python -m pip install "git+https://github.com/firmsafe/firmsafe@<COMMIT_SHA>"
+python -m pip install "git+https://github.com/FirmSafe/firmsafe-scanner@<COMMIT_SHA>"
 export GITHUB_TOKEN="$(gh auth token)" # or paste any read-only token
 firmsafe init-policy
 # Edit COGNITIVE.md so tier_2_critical.paths lists your critical directories.
@@ -90,8 +90,8 @@ firmsafe verify-export firmsafe-summary.json
 The GitHub Action works this way. The only package installed is a hash-pinned PyYAML.
 
 ```bash
-git clone https://github.com/firmsafe/firmsafe.git
-cd firmsafe
+git clone https://github.com/FirmSafe/firmsafe-scanner.git
+cd firmsafe-scanner
 git checkout <COMMIT_SHA>
 python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements-action.txt
 PYTHONPATH=src python -m firmsafe scan --repo OWNER/REPO --policy COGNITIVE.md
@@ -128,13 +128,13 @@ GitHub allows 60 API requests per hour without a token. A scan needs one request
 The action reference and examples use `<FULL_40_HEX_COMMIT>`; replace it with the full 40-character commit hash of the release you want to run, never a branch or movable tag. You find it on the release page, or with:
 
 ```bash
-git ls-remote https://github.com/firmsafe/firmsafe.git refs/tags/v0.2.0
+git ls-remote https://github.com/FirmSafe/firmsafe-scanner.git refs/tags/v0.2.0
 ```
 
 If the command prints two hashes, use the one followed by `^{}`, which is the commit the tag points to. Add the version number as a comment so that later updates are easy to review:
 
 ```yaml
-- uses: firmsafe/firmsafe@0123456789abcdef0123456789abcdef01234567 # firmsafe v0.2.0
+- uses: FirmSafe/firmsafe-scanner@0123456789abcdef0123456789abcdef01234567 # firmsafe v0.2.0
 ```
 
 ## Define a policy with COGNITIVE.md
