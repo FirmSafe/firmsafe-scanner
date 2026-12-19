@@ -669,5 +669,13 @@ def test_gitlab_ci_template_runs_check_pr_and_verify_export():
     script = "\n".join(job["script"])
     assert "firmsafe check-pr --provider gitlab" in script
     assert "firmsafe verify-export firmsafe-summary.json" in script
+    # The template default installs a release without the render command, so the
+    # step must be skipped there instead of failing the job.
+    assert (
+        "if firmsafe render --help > /dev/null 2>&1; then "
+        "firmsafe render firmsafe-summary.json -o firmsafe-dashboard.html; fi" in script
+    )
+    assert script.index("firmsafe verify-export") < script.index("firmsafe render")
     assert "firmsafe-summary.json" in job["artifacts"]["paths"]
     assert "firmsafe-report.md" in job["artifacts"]["paths"]
+    assert "firmsafe-dashboard.html" in job["artifacts"]["paths"]

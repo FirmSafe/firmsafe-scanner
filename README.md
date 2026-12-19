@@ -62,11 +62,13 @@ jobs:
           days: 90
 ```
 
-The action adds `firmsafe-report.md` to the job summary and uploads both files as job artifacts. See [GitHub Action reference](#github-action-reference) for all inputs.
+The action adds `firmsafe-report.md` to the job summary and uploads the report files as job artifacts, plus `firmsafe-dashboard.html` when `render_html` is on. See [GitHub Action reference](#github-action-reference) for all inputs.
 
 ### GitLab CI
 
-Include `templates/firmsafe.gitlab-ci.yml` in a GitLab pipeline. Its `firmsafe_pr_compliance` job runs on merge request events, calls `firmsafe check-pr --provider gitlab --repo "$CI_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --lanes safe,yours`, then `firmsafe verify-export firmsafe-summary.json`, and keeps the summary and report as artifacts. Set `GITLAB_TOKEN` (or use the CI job token through `CI_JOB_TOKEN`) and, for a self-managed instance, `GITLAB_API_URL` such as `https://gitlab.example.com/api/v4`. Tokens are sent only to the configured API host and are never printed or written to an output.
+Include `templates/firmsafe.gitlab-ci.yml` in a GitLab pipeline. Its `firmsafe_pr_compliance` job runs on merge request events, calls `firmsafe check-pr --provider gitlab --repo "$CI_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --lanes safe,yours`, then `firmsafe verify-export firmsafe-summary.json`, then `firmsafe render firmsafe-summary.json -o firmsafe-dashboard.html`, and keeps the summary, report and dashboard as artifacts. Set `GITLAB_TOKEN` (or use the CI job token through `CI_JOB_TOKEN`) and, for a self-managed instance, `GITLAB_API_URL` such as `https://gitlab.example.com/api/v4`. Tokens are sent only to the configured API host and are never printed or written to an output.
+
+The dashboard step needs a firmsafe release that has the `render` command. The template's default installs the commit tagged `v0.2.0`, which does not have it, so that step is skipped there. Pin a later release to get the dashboard as a pipeline artifact.
 
 Pin `FIRMSAFE_VERSION` to the full 40-character commit hash of the firmsafe release you are installing; that is the recommended setting because a tag can be moved. A release tag such as `v0.2.0` is also accepted if you prefer it.
 
@@ -582,6 +584,79 @@ With the default 90-day window, many modules in a mid-sized repository are suppr
 
 Directory names are escaped before they go into the table, so a name containing `|` or `<` cannot break the table or inject markup. `--sarif PATH` writes the same structured findings as SARIF 2.1.0.
 
+## Render a zero-egress browser viewer
+
+`firmsafe render` compiles one or more verified `firmsafe-summary.json` receipts into one self-contained HTML dashboard. It reads schema `0.1.0` and `0.2.0` receipts, embeds the control catalog, and makes no network or model call. No new runtime dependency is added: the viewer uses the Python standard library only and reads the catalog through the existing PyYAML rule loader. Python 3.11 or newer.
+
+```bash
+# 1. Standard single-receipt render (post-scan or post-PR check)
+firmsafe render firmsafe-summary.json -o firmsafe-dashboard.html
+
+# 2. Longitudinal multi-receipt render (directory or shell-expanded glob of historical runs)
+firmsafe render ./receipt-history/*.json -o firmsafe-timeline.html --title "Acme Payments · Q4 Audit Window"
+
+# 3. Instant live demonstration presets (verified synthetic history; optional browser open)
+firmsafe render --demo fintech -o firmsafe-demo.html --open
+firmsafe render --demo ai-saas -o firmsafe-ai-demo.html
+firmsafe render --demo diligence -o firmsafe-diligence-demo.html
+
+# 4. Emit the empty zero-egress dropzone shell for hosting at https://firmsafe.io/viewer
+firmsafe render --empty-shell -o dist/viewer/index.html
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `RECEIPT...` | required unless `--demo` or `--empty-shell` | Receipt files or directories. Directories are scanned non-recursively for `*.json` files. |
+| `-o`, `--output PATH` | `firmsafe-dashboard.html` | Destination HTML path, or `-` to write the HTML to standard output. |
+| `--title TEXT` | `FirmSafe Verification & Governance Report` | Plain-text title shown in the page header, at most 120 characters. Control characters are replaced and the title is truncated. |
+| `--demo [fintech\|ai-saas\|diligence]` | off (`fintech` when no value follows) | Render one of the deterministic synthetic presets. Cannot be combined with receipt paths or `--empty-shell`. |
+| `--empty-shell` | off | Render an empty dropzone viewer page with no preloaded receipts. Cannot be combined with receipt paths or `--demo`. |
+| `--no-benchmark-overlay` | off | Hide the public benchmark reference line on review-depth charts. |
+| `--open` | off | Open the written file in the default browser through its local `file:///` URI. Ignored when `CI` is set or when the output is `-`. |
+
+### What the page contains and never contains
+
+The page contains receipt data only: aggregate metrics, structured findings, control-catalog descriptions and clauses, and each verified receipt's canonical JSON, source filename and SHA-256. It never contains source code, diffs, secrets, account names, email addresses, commit hashes or pull request numbers. It makes zero requests to any server: no external scripts, style sheets, fonts, images, analytics or telemetry. The same zero-egress policy applies on `file://`, on a hosted page and after a receipt is dropped into the browser.
+
+Every input receipt passes the same deterministic verifier before rendering. The dashboard embeds only verified receipts. When a receipt is dropped into the page later, the in-browser verifier mirror checks the schema, forbidden keys and values, privacy floors and SHA-256 digest before rendering it, using `crypto.subtle` when available and an embedded SHA-256 fallback otherwise.
+
+### Page policy that locks the page
+
+The Content-Security-Policy `<meta>` tag is the first child of `<head>`:
+
+```text
+default-src 'none'; script-src 'sha256-<hash of the exact script text>'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+It blocks `fetch()`, `XMLHttpRequest`, WebSockets, beacons, external images, fonts, scripts and frames. The single executable script is locked by the base64 SHA-256 digest of its exact text; event-handler attributes and injected scripts cannot run. Receipt JSON is embedded in an inert `application/json` data block with `<`, `>`, `&` and line separators escaped so a string containing `</script>` cannot break out, and the JSON parses back losslessly. Style is inline because the style sheet is embedded; scripts are not allowed inline.
+
+### Exit codes for `render`
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The dashboard HTML was written. A valid page whose latest receipt has every module suppressed is still code 0, with one notice line on standard error. |
+| 2 | An input receipt failed verification. No output file is written, and no partial file is left behind. Only fixed rule IDs and structural paths are printed, never receipt values. |
+| 3 | A configuration or usage error: missing input path, a directory with no `*.json` receipts, invalid or conflicting flags such as two modes at once, an output that could not be written, or a receipt that is not valid JSON. |
+
+Exit code 2 keeps one meaning for every command: verification failed. A dashboard whose latest receipt has every module suppressed is still a valid page, so it is written and the command exits 0 with a notice.
+
+### Demo presets and the empty shell
+
+The three demo presets each build six chronological synthetic receipts over six weeks and pass the verifier. Every demo page shows a persistent top ribbon: `SYNTHETIC DEMO DATASET · NO LIVE REPOSITORY DATA · VERIFIED SCHEMA 0.2.0`.
+
+- `fintech` (default): a payments team on GitLab shows review compression, a log-retention finding and an AGPL dependency, then remediation, resolved diffs and privacy-suppressed small modules.
+- `ai-saas`: a GitHub AI product shows unredacted prompt routing, an automated action without a human override and an exposed production source map.
+- `diligence`: a founder-authorized diligence run unlocks the continuity panel, chain-of-title license flags and deal-consequence tags.
+
+`firmsafe render --empty-shell -o dist/viewer/index.html` writes the viewer with no preloaded receipts. It embeds one verified synthetic fintech demo set under `demo_bundle`, so its "Load Synthetic Demo" button works without any network access. That page is the drop-in `/viewer` shell for a hosted viewer.
+
+Because browsers ignore `frame-ancestors` in a `<meta>` policy, the host that serves the page must add these two HTTP response headers:
+
+```text
+Content-Security-Policy: frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+```
+
 ## Verify the export yourself
 
 You do not have to trust the scanner. A separate verifier reads the export and checks that it contains nothing but aggregate numbers and structured findings. It accepts both schema versions: `0.1.0` and `0.2.0`.
@@ -618,10 +693,10 @@ The failure line names the rule and the location of the problem. It never repeat
 
 | Code | Name | Meaning | What to do |
 | --- | --- | --- | --- |
-| 0 | `EXIT_OK` | The scan or check and the verification succeeded. | Read the report. |
+| 0 | `EXIT_OK` | The scan, check or render and the verification succeeded. | Read the report or dashboard. |
 | 1 | `EXIT_HIGH_RISK` | The run and verification succeeded, and `--fail-on-high-risk` (or the policy's `block_on_severity` for `check-pr`) found a blocking risk or severity. | Read the report. |
-| 2 | `EXIT_VERIFY_FAIL` | The export failed verification and was deleted, unless `verify-export` was run with `--keep-on-fail`. | Note the rule name in the failure line and report it. |
-| 3 | `EXIT_CONFIG_ERROR` | Invalid options, a missing or invalid policy, a threshold below its floor, diligence mode requested without both `--mode diligence` and `--authorize-diligence-export`, a ledger push requested without `--push-receipt`, endpoint or `FIRMSAFE_LEDGER_TOKEN`, or an unreadable file. | Fix the command line or `COGNITIVE.md`. |
+| 2 | `EXIT_VERIFY_FAIL` | The export failed verification and was deleted, unless `verify-export` was run with `--keep-on-fail`; for `render`, no dashboard is written. | Note the rule name in the failure line and report it. |
+| 3 | `EXIT_CONFIG_ERROR` | Invalid options, a missing or invalid policy, a threshold below its floor, diligence mode requested without both `--mode diligence` and `--authorize-diligence-export`, a ledger push requested without `--push-receipt`, endpoint or `FIRMSAFE_LEDGER_TOKEN`, an unreadable file, or a `render` input path that is missing, empty or not valid JSON. | Fix the command line or `COGNITIVE.md`. |
 | 4 | `EXIT_API_BUDGET` | The GitHub or GitLab quota was too low or a rate limit was reported, the request budget (`--max-api-requests`) was exhausted, a response did not arrive within the time limit, the API returned an error, the configured model endpoint failed, or the ledger request failed. The one exception is a `404` from optional discovery requests when the file or rule does not exist: the scan continues. When `--checkpoint-file` is set, the scan position is saved before exiting. | See [Troubleshooting](#troubleshooting). |
 
 ## Privacy and security
@@ -710,10 +785,14 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | `endpoint` | `` | Ledger endpoint URL for `push-receipt`. |
 | `ledger-endpoint` | `` | Ledger endpoint URL for `push-receipt` (alias of `endpoint`). |
 | `ledger-token` | `` | Ledger token for `push-receipt`; pass it from a repository secret. |
+| `render_html` | `true` | `true` to render the verified summary into `firmsafe-dashboard.html` right after verification and upload it as an artifact. |
+
+The action also exposes the output `dashboard_path`, the path of the rendered dashboard when `render_html` is `true`.
 
 - The report is appended to the job summary.
 - The verification runs as its own step, also when the scan step failed, so its result is visible in the log.
-- The report is appended to the job summary and both files are uploaded as job artifacts whenever the scan wrote an export that passed verification. This includes a run where `fail-on-high-risk: true` fails the job because a module is high risk: the job fails, and the report is still published.
+- When `render_html` is `true`, the dashboard is rendered from the summary right after the verification step, and its path is exposed as `dashboard_path`.
+- The report is appended to the job summary and both files are uploaded as job artifacts whenever the scan wrote an export that passed verification. This includes a run where `fail-on-high-risk: true` fails the job because a module is high risk: the job fails, and the report is still published. When `render_html` is `true`, `firmsafe-dashboard.html` is uploaded too.
 - When the export fails verification, nothing is published, and the verification step fails the job. A scan that stops before it writes an export, for example with exit code 4, publishes nothing.
 - The action installs one package, PyYAML, with hash checking. The verification step needs no installed package.
 - Inputs are passed to the scan through environment variables, not typed into the shell, so an input cannot run commands.
@@ -734,6 +813,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 - **Only GitHub and GitLab.** Other forges and CSV exports are not supported yet.
 - **The Action has not run on GitHub's servers.** Its definition is checked offline only. Every scan result published so far was made with the command-line tool.
 - **No benchmark with version 0.2.0.** No scan of a public repository has been run with this version. The risk thresholds are starting points to tune, not measured values.
+- **The dashboard was not opened in a real browser.** Its script runs in the test suite under Node with a stand-in for the browser's document model. The look, the drag-and-drop zone and the print layout were not checked by eye in a browser. A page with one receipt is about 140 KB.
 
 ## Troubleshooting
 

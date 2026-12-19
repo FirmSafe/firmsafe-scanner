@@ -8,6 +8,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from firmsafe.models import (
     EXIT_CONFIG_ERROR,
     EXIT_HIGH_RISK,
     EXIT_OK,
+    EXIT_VERIFY_FAIL,
     ApiBudgetError,
     CognitivePolicy,
     PolicyConfigError,
@@ -46,11 +48,22 @@ from firmsafe.sync.ledger_client import (
 from firmsafe.vcs.diff_parser import parse_diff, parse_file_patch
 from firmsafe.vcs.github import GitHubProvider
 from firmsafe.vcs.gitlab import GitLabClient, GitLabProvider
-from firmsafe.verify_export import verify_file
+from firmsafe.verify_export import RULE_JSON_PARSE, verify_file
+from firmsafe.viewer import (
+    ViewerLoadError,
+    ViewerRenderError,
+    ViewerVerificationError,
+    build_demo_bundle,
+    build_empty_shell_bundle,
+    load_bundle,
+    render_dashboard,
+    truncate_title,
+)
 
 DEFAULT_POLICY_PATH = "COGNITIVE.md"
 DEFAULT_OUT_JSON = "firmsafe-summary.json"
 DEFAULT_OUT_MD = "firmsafe-report.md"
+DEFAULT_OUT_HTML = "firmsafe-dashboard.html"
 DEFAULT_MAX_API_REQUESTS = 800
 MAX_LOCAL_DIFF_BYTES = 64 * 1024 * 1024
 GIT_DIFF_TIMEOUT_SEC = 60
@@ -276,6 +289,52 @@ def build_parser() -> argparse.ArgumentParser:
         help="ledger endpoint URL (default: FIRMSAFE_LEDGER_URL)",
     )
     sync.set_defaults(handler=_cmd_sync)
+
+    render = commands.add_parser(
+        "render", help="render verified receipts into one zero-egress HTML dashboard"
+    )
+    render.add_argument(
+        "inputs",
+        nargs="*",
+        metavar="RECEIPT",
+        help="receipt files or directories of .json receipts (directories are not recursive)",
+    )
+    render.add_argument(
+        "-o",
+        "--output",
+        default=DEFAULT_OUT_HTML,
+        help=f"dashboard HTML path, or - for standard output (default: {DEFAULT_OUT_HTML})",
+    )
+    render.add_argument(
+        "--title",
+        default=None,
+        help="plain-text report title, at most 120 characters",
+    )
+    render.add_argument(
+        "--demo",
+        nargs="?",
+        const="fintech",
+        choices=("fintech", "ai-saas", "diligence"),
+        default=None,
+        help="render a synthetic demo preset (fintech when no preset is given)",
+    )
+    render.add_argument(
+        "--empty-shell",
+        action="store_true",
+        help="render an empty dropzone shell with one embedded synthetic demo set",
+    )
+    render.add_argument(
+        "--no-benchmark-overlay",
+        action="store_true",
+        help="hide the public benchmark reference overlay",
+    )
+    render.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="open the written local HTML file in the default browser",
+    )
+    render.set_defaults(handler=_cmd_render)
     return parser
 
 
@@ -835,6 +894,114 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return _send_receipt(args.path, (endpoint, token))
 
 
+def _sanitize_viewer_title(value: str | None) -> str | None:
+    """Return a plain-text title of at most 120 characters."""
+    if value is None:
+        return None
+    replaced = "".join(
+        " " if ord(char) < 32 or ord(char) == 127 else char for char in value
+    )
+    cleaned = " ".join(replaced.split())
+    if not cleaned:
+        return None
+    return truncate_title(cleaned)
+
+
+def _latest_receipt_modules_all_suppressed(bundle: dict) -> bool:
+    receipts = bundle.get("receipts")
+    if not isinstance(receipts, list) or not receipts:
+        return False
+    normalized = receipts[-1].get("normalized")
+    if not isinstance(normalized, dict):
+        return False
+    lanes = normalized.get("lanes")
+    if not isinstance(lanes, dict):
+        return False
+    oversight = lanes.get("oversight")
+    if not isinstance(oversight, dict):
+        return False
+    modules = oversight.get("tier_2_modules")
+    if not isinstance(modules, list) or not modules:
+        return False
+    suppressed = {"SUPPRESSED_K_ANONYMITY", "SUPPRESSED_LOW_SAMPLE"}
+    return all(isinstance(module, dict) and module.get("status") in suppressed for module in modules)
+
+
+def _should_open_browser() -> bool:
+    value = os.environ.get("CI")
+    if value is None:
+        return True
+    return value.strip().lower() in ("", "0", "false", "no", "off")
+
+
+def _cmd_render(args: argparse.Namespace) -> int:
+    inputs = list(getattr(args, "inputs", None) or [])
+    demo_preset = getattr(args, "demo", None)
+    empty_shell = bool(getattr(args, "empty_shell", False))
+    if demo_preset is not None and empty_shell:
+        return _fail_config("--demo and --empty-shell cannot be used together")
+    if (demo_preset is not None or empty_shell) and inputs:
+        return _fail_config("receipt paths cannot be combined with --demo or --empty-shell")
+    if demo_preset is None and not empty_shell and not inputs:
+        return _fail_config("provide receipt files or directories, --demo or --empty-shell")
+
+    title = _sanitize_viewer_title(getattr(args, "title", None))
+    show_overlay = not bool(getattr(args, "no_benchmark_overlay", False))
+    try:
+        if demo_preset is not None:
+            bundle = build_demo_bundle(
+                demo_preset,
+                report_title=title,
+                show_benchmark_overlay=show_overlay,
+            )
+        elif empty_shell:
+            bundle = build_empty_shell_bundle(
+                "fintech",
+                report_title=title,
+                show_benchmark_overlay=show_overlay,
+            )
+        else:
+            bundle = load_bundle(
+                inputs,
+                report_title=title,
+                show_benchmark_overlay=show_overlay,
+            )
+        render_dashboard(bundle, output=args.output)
+    except ViewerVerificationError as error:
+        if error.rule == RULE_JSON_PARSE:
+            return _fail_config(
+                f"receipt is not valid JSON (rule={error.rule} path={error.path})"
+            )
+        print(
+            f"[FIRMSAFE-VERIFY-FAIL] rule={error.rule} path={error.path}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return EXIT_VERIFY_FAIL
+    except (ViewerLoadError, ViewerRenderError) as error:
+        return _fail_config(str(error))
+    except ValueError:
+        return _fail_config("invalid viewer render input")
+
+    if _latest_receipt_modules_all_suppressed(bundle):
+        print(
+            "[FIRMSAFE-VIEWER] notice: every module in the latest receipt is suppressed; "
+            "no module metrics are shown",
+            file=sys.stderr,
+            flush=True,
+        )
+    if (
+        bool(getattr(args, "open_browser", False))
+        and str(args.output) != "-"
+        and _should_open_browser()
+    ):
+        try:
+            webbrowser.open(Path(args.output).resolve().as_uri())
+        except (OSError, webbrowser.Error):
+            pass
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -842,7 +1009,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         parser.exit(
             EXIT_CONFIG_ERROR,
-            "firmsafe: error: a command is required (init-policy, scan, check-pr, verify-export or sync)\n",
+            "firmsafe: error: a command is required (init-policy, scan, check-pr, verify-export, sync or render)\n",
         )
     handler = args.handler
     return handler(args)

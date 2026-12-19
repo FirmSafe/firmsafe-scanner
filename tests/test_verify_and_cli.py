@@ -1197,13 +1197,13 @@ def test_python_dash_m_and_console_script_work(tmp_path):
 # --- GitHub Action and pinned requirements -------------------------------------
 
 
-def test_action_inputs_are_the_nine_documented_in_the_readme():
+def test_action_inputs_are_the_twenty_documented_in_the_readme():
     action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
     assert set(action["inputs"]) == {
         "github-token", "gitlab-token", "repo", "provider", "policy", "heuristic-tiers",
         "days", "max-api-requests", "out-json", "out-md", "fail-on-high-risk",
         "checkpoint-file", "mode", "authorize-diligence-export", "sbom",
-        "push-receipt", "endpoint", "ledger-endpoint", "ledger-token",
+        "push-receipt", "endpoint", "ledger-endpoint", "ledger-token", "render_html",
     }
     assert action["runs"]["using"] == "composite"
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -1211,6 +1211,10 @@ def test_action_inputs_are_the_nine_documented_in_the_readme():
     for name, spec in action["inputs"].items():
         assert f"| `{name}` |" in table
         assert str(spec["default"]) in table
+
+
+def install_step(steps):
+    return next(step for step in steps if "requirements-action.txt" in step.get("run", ""))
 
 
 def test_action_installs_only_hash_pinned_pyyaml_and_verifies_separately():
@@ -1226,6 +1230,9 @@ def test_action_installs_only_hash_pinned_pyyaml_and_verifies_separately():
     assert "pip install" not in verify["run"]
     assert any(step.get("uses") == "actions/upload-artifact@v4" for step in steps)
     assert any("GITHUB_STEP_SUMMARY" in step.get("run", "") for step in steps)
+    render = next(step for step in steps if "python -m firmsafe render" in step.get("run", ""))
+    assert steps.index(render) == steps.index(verify) + 1
+    assert steps[0] is install_step(steps)
     # No input is typed into a shell script: inputs arrive through the environment only.
     for step in steps:
         assert "${{ inputs." not in step.get("run", "")
@@ -1243,6 +1250,30 @@ VERIFIED_PYYAML_DIGESTS = {
         "70b189594dbe54f75ab3a1acec5f1e3faa7e8cf2f1e08d9b561cb41b845f69d5",
     "pyyaml-6.0.2.tar.gz": "d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e",
 }
+
+
+def test_action_renders_dashboard_after_verify_and_exposes_output():
+    action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
+    render_input = action["inputs"]["render_html"]
+    assert render_input["required"] is False
+    assert render_input["default"] == "true"
+    dashboard_output = action["outputs"]["dashboard_path"]
+    assert "steps.render_dashboard.outputs.dashboard_path" in dashboard_output["value"]
+    steps = action["runs"]["steps"]
+    verify_index = next(
+        index for index, step in enumerate(steps) if "scripts/verify_export.py" in step.get("run", "")
+    )
+    render = steps[verify_index + 1]
+    assert render["id"] == "render_dashboard"
+    assert "python -m firmsafe render" in render["run"]
+    assert 'FIRMSAFE_DASHBOARD_PATH: firmsafe-dashboard.html' in yaml.safe_dump(render)
+    assert render["env"]["FIRMSAFE_OUT_JSON"] == "${{ inputs.out-json }}"
+    assert render["env"]["PYTHONPATH"] == "${{ github.action_path }}/src"
+    assert "${{ inputs." not in render["run"]
+    assert "inputs.render_html == 'true'" in render["if"]
+    assert 'echo "dashboard_path=$FIRMSAFE_DASHBOARD_PATH" >> "$GITHUB_OUTPUT"' in render["run"]
+    upload = next(step for step in steps if step.get("uses") == "actions/upload-artifact@v4")
+    assert "firmsafe-dashboard.html" in upload["with"]["path"]
 
 
 def test_action_publishes_the_report_whenever_the_export_was_verified():

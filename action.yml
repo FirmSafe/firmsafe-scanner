@@ -86,6 +86,15 @@ inputs:
     description: "Ledger token for push-receipt. Pass it from a secret."
     required: false
     default: ""
+  render_html:
+    description: "true to render the verified summary into a zero-egress HTML dashboard artifact."
+    required: false
+    default: "true"
+
+outputs:
+  dashboard_path:
+    description: "Path of the rendered zero-egress dashboard HTML when render_html is true."
+    value: ${{ steps.render_dashboard.outputs.dashboard_path }}
 
 runs:
   using: "composite"
@@ -159,6 +168,18 @@ runs:
       run: |
         python "${{ github.action_path }}/scripts/verify_export.py" "$FIRMSAFE_OUT_JSON"
 
+    - name: Render zero-egress dashboard
+      id: render_dashboard
+      if: "always() && inputs.render_html == 'true' && steps.verify.outcome == 'success' && (steps.scan.outputs.exit_code == '0' || steps.scan.outputs.exit_code == '1')"
+      shell: bash
+      env:
+        FIRMSAFE_OUT_JSON: ${{ inputs.out-json }}
+        FIRMSAFE_DASHBOARD_PATH: firmsafe-dashboard.html
+        PYTHONPATH: ${{ github.action_path }}/src
+      run: |
+        python -m firmsafe render "$FIRMSAFE_OUT_JSON" -o "$FIRMSAFE_DASHBOARD_PATH"
+        echo "dashboard_path=$FIRMSAFE_DASHBOARD_PATH" >> "$GITHUB_OUTPUT"
+
     # The scan exits 0 or 1 only after it wrote both files and verified the
     # export. The report is published then, also when the scan step failed
     # with exit 1. When the verification step fails, nothing is published and
@@ -179,4 +200,5 @@ runs:
         path: |
           ${{ inputs.out-json }}
           ${{ inputs.out-md }}
+          ${{ inputs.render_html == 'true' && 'firmsafe-dashboard.html' || '' }}
         if-no-files-found: error
