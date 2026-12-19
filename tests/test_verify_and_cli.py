@@ -110,7 +110,7 @@ def test_verifier_and_package_root_import_without_any_packages(tmp_path):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.startswith("[FIRMSAFE-VERIFY-PASS] verifier=0.1.0 sha256=")
+    assert completed.stdout.startswith("[FIRMSAFE-VERIFY-PASS] verifier=0.2.0 sha256=")
     assert target.exists()
 
 
@@ -163,7 +163,7 @@ def test_valid_export_passes_and_prints_a_receipt(tmp_path, capsys):
     assert ve.verify_json_bytes(raw) == hashlib.sha256(raw).hexdigest()
     assert run_verify(target, capsys) == 0
     assert run_verify.err == ""
-    assert run_verify.out == f"[FIRMSAFE-VERIFY-PASS] verifier=0.1.0 sha256={hashlib.sha256(raw).hexdigest()}\n"
+    assert run_verify.out == f"[FIRMSAFE-VERIFY-PASS] verifier=0.2.0 sha256={hashlib.sha256(raw).hexdigest()}\n"
     assert target.exists()
 
 
@@ -621,7 +621,7 @@ def test_standalone_launcher_help_and_failure(tmp_path):
 
 
 def test_verifier_constants(tmp_path):
-    assert ve.VERIFIER_VERSION == "0.1.0"
+    assert ve.VERIFIER_VERSION == "0.2.0"
     assert (ve.EXIT_OK, ve.EXIT_VERIFY_FAIL, ve.EXIT_CONFIG_ERROR) == (0, 2, 3)
     assert ve.UNKNOWN_KEY == "<unknown_key>"
     assert ve.main([str(tmp_path / "definitely-missing.json")]) == 3
@@ -894,7 +894,7 @@ def test_scan_exit_0_writes_verified_json_and_markdown(tmp_path, fake_github, mo
     markdown = tmp_path / "firmsafe-report.md"
     assert summary.exists() and markdown.exists()
     assert ve.verify_json_bytes(summary.read_bytes()) == hashlib.sha256(summary.read_bytes()).hexdigest()
-    assert out.startswith("[FIRMSAFE-VERIFY-PASS] verifier=0.1.0 sha256=")
+    assert out.startswith("[FIRMSAFE-VERIFY-PASS] verifier=0.2.0 sha256=")
     assert err == ""
     text = markdown.read_text()
     assert "| services/billing | COGNITIVE.md | Reported |" in text
@@ -1200,8 +1200,10 @@ def test_python_dash_m_and_console_script_work(tmp_path):
 def test_action_inputs_are_the_nine_documented_in_the_readme():
     action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
     assert set(action["inputs"]) == {
-        "github-token", "repo", "policy", "heuristic-tiers", "days", "max-api-requests",
-        "out-json", "out-md", "fail-on-high-risk",
+        "github-token", "gitlab-token", "repo", "provider", "policy", "heuristic-tiers",
+        "days", "max-api-requests", "out-json", "out-md", "fail-on-high-risk",
+        "checkpoint-file", "mode", "authorize-diligence-export", "sbom",
+        "push-receipt", "endpoint", "ledger-endpoint", "ledger-token",
     }
     assert action["runs"]["using"] == "composite"
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")

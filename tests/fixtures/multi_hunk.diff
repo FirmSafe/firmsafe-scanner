@@ -1,0 +1,23 @@
+diff --git a/services/billing/charge.py b/services/billing/charge.py
+index 1111111..2222222 100644
+--- a/services/billing/charge.py
++++ b/services/billing/charge.py
+@@ -1,5 +1,6 @@
+ """Billing charge service."""
+ import logging
+-old_limit = 100
++new_limit = 500
++another = True
+ 
+ def charge(amount):
+@@ -40,4 +41,5 @@ def charge(amount):
+     log.info("charging")
+-    if amount <= 0:
++    if amount <= 0 or amount > new_limit:
+         raise ValueError("bad amount")
+     return amount
+@@ -90,2 +92,3 @@ class Ledger:
+     def total(self):
+-        return self._total
++        # retention_days must not drift
++        return self._total

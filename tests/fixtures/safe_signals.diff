@@ -1,0 +1,8 @@
+diff --git a/src/auth/login.py b/src/auth/login.py
+--- a/src/auth/login.py
++++ b/src/auth/login.py
+@@ -1,2 +1,4 @@
+ def login(user):
++    token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
++    retention_days = 30
+     return user

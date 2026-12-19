@@ -1,0 +1,39 @@
+{
+  "openai": {
+    "id": "chatcmpl-recorded-1",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"findings\":[{\"control_id\":\"FS-LOG-01\",\"severity\":\"HIGH\",\"confidence\":0.92,\"file_path\":\"src/auth/login.py\",\"new_line\":3,\"rationale\":\"Retention was shortened\",\"remediation_hint\":\"Restore the longer retention period\"}]}"
+        }
+      }
+    ]
+  },
+  "mistral": {
+    "id": "chatcmpl-recorded-2",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"findings\":[{\"control_id\":\"FS-LOG-01\",\"severity\":\"HIGH\",\"confidence\":0.91,\"file_path\":\"src/auth/login.py\",\"new_line\":3,\"framework_clauses\":[\"FAKE:CLAUSE\"],\"rationale\":\"Retention was shortened\",\"remediation_hint\":\"Restore the longer retention period\"}]}"
+        }
+      }
+    ]
+  },
+  "anthropic": {
+    "id": "msg-recorded-1",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"findings\":[{\"control_id\":\"FS-LOG-01\",\"severity\":\"HIGH\",\"confidence\":0.93,\"file_path\":\"src/auth/login.py\",\"new_line\":3,\"rationale\":\"Retention was shortened\",\"remediation_hint\":\"Restore the longer retention period\"}]}"
+      }
+    ]
+  }
+}

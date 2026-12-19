@@ -525,7 +525,7 @@ def test_package_root_imports_only_the_standard_library():
     assert roots <= set(sys.stdlib_module_names)
     import firmsafe
 
-    assert firmsafe.__version__ == "0.1.0"
+    assert firmsafe.__version__ == "0.2.0"
     assert firmsafe.__all__ == ["__version__"]
 
 

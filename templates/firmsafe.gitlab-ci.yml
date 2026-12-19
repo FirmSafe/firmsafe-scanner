@@ -1,0 +1,24 @@
+.firmsafe_base:
+  image: python:3.12-slim
+  variables:
+    # Pin to a full 40-character commit hash (recommended). A tag such as
+    # "v0.2.0" also works here, but a tag can be moved.
+    FIRMSAFE_VERSION: "39765a22f7b9e5cc356eb8a16229ab5d13daba4f"
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+    - python -m pip install --no-cache-dir "git+https://github.com/FirmSafe/firmsafe-scanner@${FIRMSAFE_VERSION}"
+
+firmsafe_pr_compliance:
+  extends: .firmsafe_base
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - firmsafe check-pr --provider gitlab --repo "$CI_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --lanes safe,yours
+    - firmsafe verify-export firmsafe-summary.json
+  artifacts:
+    when: always
+    paths:
+      - firmsafe-summary.json
+      - firmsafe-report.md
+    expire_in: 30 days

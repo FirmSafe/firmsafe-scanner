@@ -1,0 +1,223 @@
+schema_version: "0.2.0"
+# Code-observable compliance control catalog.
+# Descriptions are original engineering summaries written for this scanner.
+# They do not quote or reproduce any standard text. Framework identifiers are
+# clause citations only.
+controls:
+  - control_id: "FS-LOG-01"
+    signal_category: "LOG_RETENTION_REDUCED"
+    description: "Event logging is removed, disabled, or given a shorter storage window than before."
+    deal_consequence_tag: "AUDIT_EXCEPTION_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.15"
+      - "SOC_2:CC7.2"
+      - "GDPR:Art. 5(2)"
+      - "DORA:Art. 10"
+      - "EU_AI_ACT:Art. 12"
+    triage_patterns:
+      - 'retention'
+      - '\bttl\b'
+      - 'retention_in_days'
+      - '(?:log|logging|audit)[^\n]{0,40}(?:disable|false|off)'
+      - '(?:delete|purge|drop)[^\n]{0,40}log'
+
+  - control_id: "FS-LOG-02"
+    signal_category: "SENSITIVE_DATA_LOGGED"
+    description: "Personal data, credentials, or access tokens are written into application or audit output."
+    deal_consequence_tag: "PII_EXPOSURE_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.11"
+      - "ISO_27001_2022:A.8.15"
+      - "SOC_2:CC6.1"
+      - "SOC_2:C1.1"
+      - "GDPR:Art. 5(1)(c)"
+      - "GDPR:Art. 32"
+      - "DORA:Art. 9"
+    triage_patterns:
+      - '\blogger\.'
+      - 'console\.log\('
+      - 'print\([^\n]*(?:password|token|secret|email|card|ssn)'
+      - '(?:logger|log)[^\n]*(?:password|token|secret|email|authorization)'
+
+  - control_id: "FS-AUTH-01"
+    signal_category: "AUTH_CHECK_REMOVED"
+    description: "An authentication gate, role check, or multi-factor requirement is removed, loosened, or bypassed."
+    deal_consequence_tag: "ACCESS_CONTROL_GAP"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.3"
+      - "ISO_27001_2022:A.8.5"
+      - "SOC_2:CC6.1"
+      - "SOC_2:CC6.2"
+      - "GDPR:Art. 32"
+      - "DORA:Art. 9(4)(c)"
+    triage_patterns:
+      - '(?:verify|require|check|validate)[_A-Za-z0-9]*(?:token|auth|session|role|permission)'
+      - '(?:bypass|skip|disable)[_A-Za-z0-9]*(?:auth|login|mfa|permission|role)'
+      - '@?PreAuthorize'
+      - 'isAuthenticated'
+
+  - control_id: "FS-AUTH-02"
+    signal_category: "SESSION_OR_BROWSER_BOUNDARY_WEAKENED"
+    description: "Session lifetime, cookie protections, or cross-origin access rules become more permissive."
+    deal_consequence_tag: "SESSION_HIJACK_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.5"
+      - "ISO_27001_2022:A.8.20"
+      - "SOC_2:CC6.1"
+      - "SOC_2:CC6.6"
+      - "GDPR:Art. 32"
+      - "DORA:Art. 9"
+    triage_patterns:
+      - '\bcors\b'
+      - 'Access-Control-Allow-Origin'
+      - 'SameSite\s*=\s*None'
+      - '(?:httpOnly|secure)\s*[:=]\s*false'
+      - '\bcookie\b'
+      - '\bjwt\b'
+      - '(?:session|token)[_A-Za-z0-9]*(?:timeout|expir|max_age)'
+
+  - control_id: "FS-CRYPTO-01"
+    signal_category: "CRYPTO_PROTECTION_WEAKENED"
+    description: "Encryption settings, certificate checks, or hash choices are weakened for stored or moving data."
+    deal_consequence_tag: "CRYPTO_WEAKNESS"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.24"
+      - "SOC_2:CC6.1"
+      - "SOC_2:CC6.7"
+      - "GDPR:Art. 32(1)(a)"
+      - "DORA:Art. 9(2)"
+    triage_patterns:
+      - 'verify\s*=\s*false'
+      - 'rejectUnauthorized\s*[:=]\s*false'
+      - 'InsecureSkipVerify'
+      - 'sslverify\s*=\s*false'
+      - 'check_hostname\s*=\s*false'
+      - '\b(?:md5|sha1|des|rc4)\b'
+      - 'TLSv1(?:\.0|\.1)?'
+
+  - control_id: "FS-DATA-01"
+    signal_category: "NEW_PERSONAL_DATA_WITHOUT_LIFECYCLE"
+    description: "A new personal-data field or table is introduced without a retention period or deletion path."
+    deal_consequence_tag: "DATA_PROTECTION_OBLIGATION"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.10"
+      - "ISO_27001_2022:A.8.12"
+      - "SOC_2:P4.2"
+      - "SOC_2:P5.1"
+      - "GDPR:Art. 5(1)(e)"
+      - "GDPR:Art. 17"
+    triage_patterns:
+      - 'ADD\s+COLUMN'
+      - 'CREATE\s+TABLE'
+      - 'ALTER\s+TABLE'
+      - 'date_of_birth'
+      - 'phone_number'
+      - '\bssn\b'
+      - '\bemail\b'
+      - '\bpii\b'
+
+  - control_id: "FS-DATA-02"
+    signal_category: "EXTERNAL_PROCESSOR_ADDED"
+    description: "A third-party endpoint or remote service receives user or operational data across an organisational boundary."
+    deal_consequence_tag: "THIRD_PARTY_TRANSFER_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.5.19"
+      - "ISO_27001_2022:A.5.22"
+      - "SOC_2:CC9.2"
+      - "GDPR:Art. 28"
+      - "GDPR:Art. 44"
+      - "DORA:Art. 28"
+    triage_patterns:
+      - 'https?://[^\s"\x27]+'
+      - 'webhook'
+      - 'subprocessor'
+      - '(?:third|external)[_A-Za-z0-9]*(?:party|service|api)'
+
+  - control_id: "FS-INFRA-01"
+    signal_category: "PUBLIC_OR_OVERBROAD_ACCESS"
+    description: "Storage, identity, or network permissions become publicly reachable or broader than needed."
+    deal_consequence_tag: "PUBLIC_EXPOSURE_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.20"
+      - "ISO_27001_2022:A.8.22"
+      - "SOC_2:CC6.6"
+      - "SOC_2:CC6.7"
+      - "GDPR:Art. 32"
+      - "DORA:Art. 9"
+    triage_patterns:
+      - '0\.0\.0\.0/0'
+      - 'Action\s*:\s*["\x27]?\*'
+      - 'Principal\s*:\s*["\x27]?\*'
+      - 'public-read'
+      - 'publicly_accessible'
+      - '(?:acl|policy)[^\n]*(?:public|allUsers)'
+
+  - control_id: "FS-BAK-01"
+    signal_category: "RECOVERY_PROTECTION_WEAKENED"
+    description: "Backup retention, point-in-time recovery, or disaster recovery settings are reduced or removed."
+    deal_consequence_tag: "RECOVERY_GAP"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.13"
+      - "SOC_2:A1.2"
+      - "GDPR:Art. 32(1)(c)"
+      - "DORA:Art. 12"
+    triage_patterns:
+      - '\bbackup\b'
+      - 'point_in_time'
+      - '\bpitr\b'
+      - '(?:delete|disable|skip)[_A-Za-z0-9]*(?:backup|snapshot|recovery)'
+
+  - control_id: "FS-AI-01"
+    signal_category: "EXTERNAL_MODEL_CALL_ADDED"
+    description: "An external model or inference service is called with user or operational data without a visible control point."
+    deal_consequence_tag: "AI_DATA_EGRESS_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.5.19"
+      - "ISO_27001_2022:A.8.12"
+      - "SOC_2:CC6.1"
+      - "SOC_2:C1.1"
+      - "GDPR:Art. 6"
+      - "GDPR:Art. 28"
+      - "EU_AI_ACT:Art. 12"
+      - "EU_AI_ACT:Art. 50"
+    triage_patterns:
+      - '\bopenai\b'
+      - '\banthropic\b'
+      - '\bbedrock\b'
+      - '\bvertex\b'
+      - '\bmistral\b'
+      - '\bllm\b'
+      - 'chat/completions'
+      - 'messages\.create'
+
+  - control_id: "FS-AI-02"
+    signal_category: "AUTOMATED_DECISION_WITHOUT_OVERRIDE"
+    description: "A high-impact automated decision path is added without a visible human override or audit trail."
+    deal_consequence_tag: "AI_DECISION_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.32"
+      - "SOC_2:CC8.1"
+      - "GDPR:Art. 22"
+      - "EU_AI_ACT:Art. 14"
+    triage_patterns:
+      - '(?:auto|automatic)[_A-Za-z0-9]*(?:approve|reject|deny|decision)'
+      - '(?:credit|risk|loan)[_A-Za-z0-9]*score'
+      - 'without[^\n]*(?:review|override|human)'
+      - 'decision[_A-Za-z0-9]*engine'
+
+  - control_id: "FS-CHG-01"
+    signal_category: "PIPELINE_OR_CHANGE_GATE_WEAKENED"
+    description: "A build, test, branch, or security gate is skipped, disabled, or allowed to fail without blocking."
+    deal_consequence_tag: "CHANGE_CONTROL_RISK"
+    framework_clauses:
+      - "ISO_27001_2022:A.8.32"
+      - "SOC_2:CC8.1"
+      - "GDPR:Art. 32"
+      - "DORA:Art. 9(4)(e)"
+    triage_patterns:
+      - 'skip-ci'
+      - 'continue-on-error\s*:\s*true'
+      - 'allow_failure\s*:\s*true'
+      - '\bno-verify\b'
+      - 'if\s*:\s*false'
+      - '\bchmod\s+777\b'

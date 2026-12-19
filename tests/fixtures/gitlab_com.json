@@ -1,0 +1,781 @@
+{
+  "base_url": "https://gitlab.com/api/v4",
+  "project_path": "acme/shop",
+  "instance": "gitlab.com",
+  "diff_marker": "SECRET_GITLAB_DIFF_MARKER",
+  "discussion_marker": "SECRET_DISCUSSION_TEXT",
+  "responses": [
+    {
+      "path": "/api/v4/projects/acme%2Fshop",
+      "body": {
+        "id": 42,
+        "path_with_namespace": "acme/shop",
+        "default_branch": "main",
+        "name": "shop"
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/repository/tree",
+      "body": [
+        {
+          "path": "CODEOWNERS",
+          "type": "blob"
+        },
+        {
+          "path": "services/billing/charge.py",
+          "type": "blob"
+        },
+        {
+          "path": "docs/readme.md",
+          "type": "blob"
+        }
+      ],
+      "query": "recursive=true"
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/repository/files/CODEOWNERS",
+      "body": {
+        "file_name": "CODEOWNERS",
+        "file_path": "CODEOWNERS",
+        "size": 32,
+        "encoding": "base64",
+        "content": "c2VydmljZXMvYmlsbGluZy8gQGJpbGxpbmctdGVhbQo="
+      },
+      "query": "ref=main"
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/7",
+      "body": {
+        "id": 1007,
+        "iid": 7,
+        "project_id": 42,
+        "title": "MR 7 title must not leak",
+        "description": "DESCRIPTION_MUST_NOT_LEAK",
+        "state": "merged",
+        "author": {
+          "username": "alice-secret",
+          "name": "Alice-Secret",
+          "bot": false
+        },
+        "created_at": "2026-10-04T09:00:00Z",
+        "updated_at": "2026-10-04T12:05:00Z",
+        "merged_at": "2026-10-04T12:00:00Z",
+        "labels": [
+          "bug",
+          "paired"
+        ],
+        "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/7",
+        "source_branch": "feature",
+        "target_branch": "main"
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/7/changes",
+      "body": {
+        "id": 1007,
+        "iid": 7,
+        "changes": [
+          {
+            "old_path": "services/billing/charge.py",
+            "new_path": "services/billing/charge.py",
+            "new_file": false,
+            "deleted_file": false,
+            "renamed_file": false,
+            "diff": "@@ -1,3 +1,4 @@\n line one\n+SECRET_GITLAB_DIFF_MARKER billing\n-old line\n+new line\n",
+            "too_large": false
+          }
+        ],
+        "diff_refs": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333"
+        }
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/7/approvals",
+      "body": {
+        "id": 1007,
+        "iid": 7,
+        "approved": true,
+        "approvals_required": 1,
+        "approved_at": "2026-10-04T11:15:00Z",
+        "approved_by": [
+          {
+            "user": {
+              "username": "reviewer-7-secret",
+              "name": "Reviewer-7-Secret",
+              "bot": false
+            },
+            "approved_at": "2026-10-04T11:15:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/7/discussions",
+      "body": [
+        {
+          "id": "disc-inline-7",
+          "notes": [
+            {
+              "id": 5007,
+              "type": "DiffNote",
+              "body": "SECRET_DISCUSSION_TEXT inline",
+              "author": {
+                "username": "commenter-7-secret",
+                "name": "Commenter",
+                "bot": false
+              },
+              "created_at": "2026-10-04T10:30:00Z",
+              "updated_at": "2026-10-04T10:30:00Z",
+              "system": false,
+              "position": {
+                "base_sha": "1111111111111111111111111111111111111111",
+                "start_sha": "2222222222222222222222222222222222222222",
+                "head_sha": "3333333333333333333333333333333333333333",
+                "position_type": "text",
+                "new_path": "services/billing/charge.py",
+                "new_line": 2
+              }
+            }
+          ]
+        },
+        {
+          "id": "disc-summary-7",
+          "notes": [
+            {
+              "id": 6007,
+              "type": null,
+              "body": "SECRET_DISCUSSION_TEXT conversation",
+              "author": {
+                "username": "talker-7-secret",
+                "name": "Talker",
+                "bot": false
+              },
+              "created_at": "2026-10-04T10:40:00Z",
+              "updated_at": "2026-10-04T10:40:00Z",
+              "system": false
+            }
+          ]
+        },
+        {
+          "id": "disc-system-7",
+          "notes": [
+            {
+              "id": 7007,
+              "type": null,
+              "body": "SYSTEM_NOTE_SHOULD_NOT_BE_STORED",
+              "author": {
+                "username": "system-user",
+                "name": "System",
+                "bot": false
+              },
+              "created_at": "2026-10-04T11:50:00Z",
+              "system": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/7/versions",
+      "body": [
+        {
+          "id": 8007,
+          "head_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-04T10:00:00Z",
+          "merge_request_id": 1007
+        },
+        {
+          "id": 8107,
+          "head_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-04T11:30:00Z",
+          "merge_request_id": 1007
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/6",
+      "body": {
+        "id": 1006,
+        "iid": 6,
+        "project_id": 42,
+        "title": "MR 6 title must not leak",
+        "description": "DESCRIPTION_MUST_NOT_LEAK",
+        "state": "merged",
+        "author": {
+          "username": "carol-secret",
+          "name": "Carol-Secret",
+          "bot": false
+        },
+        "created_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T12:05:00Z",
+        "merged_at": "2026-10-03T12:00:00Z",
+        "labels": [
+          "bug"
+        ],
+        "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/6",
+        "source_branch": "feature",
+        "target_branch": "main"
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/6/changes",
+      "body": {
+        "id": 1006,
+        "iid": 6,
+        "changes": [
+          {
+            "old_path": "services/billing/charge.py",
+            "new_path": "services/billing/new_charge.py",
+            "new_file": false,
+            "deleted_file": false,
+            "renamed_file": true,
+            "diff": "@@ -1,3 +1,4 @@\n line one\n+SECRET_GITLAB_DIFF_MARKER billing\n-old line\n+new line\n",
+            "too_large": false
+          }
+        ],
+        "diff_refs": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333"
+        }
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/6/approvals",
+      "body": {
+        "id": 1006,
+        "iid": 6,
+        "approved": true,
+        "approvals_required": 1,
+        "approved_at": "2026-10-03T11:15:00Z",
+        "approved_by": [
+          {
+            "user": {
+              "username": "reviewer-6-secret",
+              "name": "Reviewer-6-Secret",
+              "bot": false
+            },
+            "approved_at": "2026-10-03T11:15:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/6/discussions",
+      "body": [
+        {
+          "id": "disc-inline-6",
+          "notes": [
+            {
+              "id": 5006,
+              "type": "DiffNote",
+              "body": "SECRET_DISCUSSION_TEXT inline",
+              "author": {
+                "username": "commenter-6-secret",
+                "name": "Commenter",
+                "bot": false
+              },
+              "created_at": "2026-10-03T10:30:00Z",
+              "updated_at": "2026-10-03T10:30:00Z",
+              "system": false,
+              "position": {
+                "base_sha": "1111111111111111111111111111111111111111",
+                "start_sha": "2222222222222222222222222222222222222222",
+                "head_sha": "3333333333333333333333333333333333333333",
+                "position_type": "text",
+                "new_path": "services/billing/new_charge.py",
+                "new_line": 2
+              }
+            }
+          ]
+        },
+        {
+          "id": "disc-summary-6",
+          "notes": [
+            {
+              "id": 6006,
+              "type": null,
+              "body": "SECRET_DISCUSSION_TEXT conversation",
+              "author": {
+                "username": "talker-6-secret",
+                "name": "Talker",
+                "bot": false
+              },
+              "created_at": "2026-10-03T10:40:00Z",
+              "updated_at": "2026-10-03T10:40:00Z",
+              "system": false
+            }
+          ]
+        },
+        {
+          "id": "disc-system-6",
+          "notes": [
+            {
+              "id": 7006,
+              "type": null,
+              "body": "SYSTEM_NOTE_SHOULD_NOT_BE_STORED",
+              "author": {
+                "username": "system-user",
+                "name": "System",
+                "bot": false
+              },
+              "created_at": "2026-10-03T11:50:00Z",
+              "system": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/6/versions",
+      "body": [
+        {
+          "id": 8006,
+          "head_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-03T10:00:00Z",
+          "merge_request_id": 1006
+        },
+        {
+          "id": 8106,
+          "head_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-03T11:30:00Z",
+          "merge_request_id": 1006
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/5",
+      "body": {
+        "id": 1005,
+        "iid": 5,
+        "project_id": 42,
+        "title": "MR 5 title must not leak",
+        "description": "DESCRIPTION_MUST_NOT_LEAK",
+        "state": "merged",
+        "author": {
+          "username": "dave-secret",
+          "name": "Dave-Secret",
+          "bot": false
+        },
+        "created_at": "2026-10-02T09:00:00Z",
+        "updated_at": "2026-10-02T12:05:00Z",
+        "merged_at": "2026-10-02T12:00:00Z",
+        "labels": [
+          "bug"
+        ],
+        "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/5",
+        "source_branch": "feature",
+        "target_branch": "main"
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/5/changes",
+      "body": {
+        "id": 1005,
+        "iid": 5,
+        "changes": [
+          {
+            "old_path": "services/billing/charge.py",
+            "new_path": "services/billing/charge.py",
+            "new_file": false,
+            "deleted_file": false,
+            "renamed_file": false,
+            "diff": "@@ -1,3 +1,4 @@\n line one\n+SECRET_GITLAB_DIFF_MARKER billing\n-old line\n+new line\n",
+            "too_large": false
+          }
+        ],
+        "diff_refs": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333"
+        }
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/5/approvals",
+      "body": {
+        "id": 1005,
+        "iid": 5,
+        "approved": true,
+        "approvals_required": 1,
+        "approved_at": "2026-10-02T11:15:00Z",
+        "approved_by": [
+          {
+            "user": {
+              "username": "reviewer-5-secret",
+              "name": "Reviewer-5-Secret",
+              "bot": false
+            },
+            "approved_at": "2026-10-02T11:15:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/5/discussions",
+      "body": [
+        {
+          "id": "disc-inline-5",
+          "notes": [
+            {
+              "id": 5005,
+              "type": "DiffNote",
+              "body": "SECRET_DISCUSSION_TEXT inline",
+              "author": {
+                "username": "commenter-5-secret",
+                "name": "Commenter",
+                "bot": false
+              },
+              "created_at": "2026-10-02T10:30:00Z",
+              "updated_at": "2026-10-02T10:30:00Z",
+              "system": false,
+              "position": {
+                "base_sha": "1111111111111111111111111111111111111111",
+                "start_sha": "2222222222222222222222222222222222222222",
+                "head_sha": "3333333333333333333333333333333333333333",
+                "position_type": "text",
+                "new_path": "services/billing/charge.py",
+                "new_line": 2
+              }
+            }
+          ]
+        },
+        {
+          "id": "disc-summary-5",
+          "notes": [
+            {
+              "id": 6005,
+              "type": null,
+              "body": "SECRET_DISCUSSION_TEXT conversation",
+              "author": {
+                "username": "talker-5-secret",
+                "name": "Talker",
+                "bot": false
+              },
+              "created_at": "2026-10-02T10:40:00Z",
+              "updated_at": "2026-10-02T10:40:00Z",
+              "system": false
+            }
+          ]
+        },
+        {
+          "id": "disc-system-5",
+          "notes": [
+            {
+              "id": 7005,
+              "type": null,
+              "body": "SYSTEM_NOTE_SHOULD_NOT_BE_STORED",
+              "author": {
+                "username": "system-user",
+                "name": "System",
+                "bot": false
+              },
+              "created_at": "2026-10-02T11:50:00Z",
+              "system": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/5/versions",
+      "body": [
+        {
+          "id": 8005,
+          "head_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-02T10:00:00Z",
+          "merge_request_id": 1005
+        },
+        {
+          "id": 8105,
+          "head_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-02T11:30:00Z",
+          "merge_request_id": 1005
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/4",
+      "body": {
+        "id": 1004,
+        "iid": 4,
+        "project_id": 42,
+        "title": "MR 4 title must not leak",
+        "description": "DESCRIPTION_MUST_NOT_LEAK",
+        "state": "merged",
+        "author": {
+          "username": "erin-secret",
+          "name": "Erin-Secret",
+          "bot": false
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T12:05:00Z",
+        "merged_at": "2026-10-01T12:00:00Z",
+        "labels": [
+          "bug"
+        ],
+        "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/4",
+        "source_branch": "feature",
+        "target_branch": "main"
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/4/changes",
+      "body": {
+        "id": 1004,
+        "iid": 4,
+        "changes": [
+          {
+            "old_path": "docs/readme.md",
+            "new_path": "docs/readme.md",
+            "new_file": false,
+            "deleted_file": false,
+            "renamed_file": false,
+            "diff": "@@ -1,3 +1,4 @@\n line one\n+SECRET_GITLAB_DIFF_MARKER docs\n-old line\n+new line\n",
+            "too_large": false
+          }
+        ],
+        "diff_refs": {
+          "base_sha": "1111111111111111111111111111111111111111",
+          "start_sha": "2222222222222222222222222222222222222222",
+          "head_sha": "3333333333333333333333333333333333333333"
+        }
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/4/approvals",
+      "body": {
+        "id": 1004,
+        "iid": 4,
+        "approved": true,
+        "approvals_required": 1,
+        "approved_at": "2026-10-01T11:15:00Z",
+        "approved_by": [
+          {
+            "user": {
+              "username": "reviewer-4-secret",
+              "name": "Reviewer-4-Secret",
+              "bot": false
+            },
+            "approved_at": "2026-10-01T11:15:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/4/discussions",
+      "body": [
+        {
+          "id": "disc-inline-4",
+          "notes": [
+            {
+              "id": 5004,
+              "type": "DiffNote",
+              "body": "SECRET_DISCUSSION_TEXT inline",
+              "author": {
+                "username": "commenter-4-secret",
+                "name": "Commenter",
+                "bot": false
+              },
+              "created_at": "2026-10-01T10:30:00Z",
+              "updated_at": "2026-10-01T10:30:00Z",
+              "system": false,
+              "position": {
+                "base_sha": "1111111111111111111111111111111111111111",
+                "start_sha": "2222222222222222222222222222222222222222",
+                "head_sha": "3333333333333333333333333333333333333333",
+                "position_type": "text",
+                "new_path": "docs/readme.md",
+                "new_line": 2
+              }
+            }
+          ]
+        },
+        {
+          "id": "disc-summary-4",
+          "notes": [
+            {
+              "id": 6004,
+              "type": null,
+              "body": "SECRET_DISCUSSION_TEXT conversation",
+              "author": {
+                "username": "talker-4-secret",
+                "name": "Talker",
+                "bot": false
+              },
+              "created_at": "2026-10-01T10:40:00Z",
+              "updated_at": "2026-10-01T10:40:00Z",
+              "system": false
+            }
+          ]
+        },
+        {
+          "id": "disc-system-4",
+          "notes": [
+            {
+              "id": 7004,
+              "type": null,
+              "body": "SYSTEM_NOTE_SHOULD_NOT_BE_STORED",
+              "author": {
+                "username": "system-user",
+                "name": "System",
+                "bot": false
+              },
+              "created_at": "2026-10-01T11:50:00Z",
+              "system": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/4/versions",
+      "body": [
+        {
+          "id": 8004,
+          "head_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-01T10:00:00Z",
+          "merge_request_id": 1004
+        },
+        {
+          "id": 8104,
+          "head_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base_commit_sha": "1111111111111111111111111111111111111111",
+          "start_commit_sha": "2222222222222222222222222222222222222222",
+          "created_at": "2026-10-01T11:30:00Z",
+          "merge_request_id": 1004
+        }
+      ]
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests",
+      "body": [
+        {
+          "id": 1007,
+          "iid": 7,
+          "project_id": 42,
+          "title": "MR 7 title must not leak",
+          "description": "DESCRIPTION_MUST_NOT_LEAK",
+          "state": "merged",
+          "author": {
+            "username": "alice-secret",
+            "name": "Alice-Secret",
+            "bot": false
+          },
+          "created_at": "2026-10-04T09:00:00Z",
+          "updated_at": "2026-10-04T12:05:00Z",
+          "merged_at": "2026-10-04T12:00:00Z",
+          "labels": [
+            "bug",
+            "paired"
+          ],
+          "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/7",
+          "source_branch": "feature",
+          "target_branch": "main"
+        },
+        {
+          "id": 1006,
+          "iid": 6,
+          "project_id": 42,
+          "title": "MR 6 title must not leak",
+          "description": "DESCRIPTION_MUST_NOT_LEAK",
+          "state": "merged",
+          "author": {
+            "username": "carol-secret",
+            "name": "Carol-Secret",
+            "bot": false
+          },
+          "created_at": "2026-10-03T09:00:00Z",
+          "updated_at": "2026-10-03T12:05:00Z",
+          "merged_at": "2026-10-03T12:00:00Z",
+          "labels": [
+            "bug"
+          ],
+          "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/6",
+          "source_branch": "feature",
+          "target_branch": "main"
+        },
+        {
+          "id": 1005,
+          "iid": 5,
+          "project_id": 42,
+          "title": "MR 5 title must not leak",
+          "description": "DESCRIPTION_MUST_NOT_LEAK",
+          "state": "merged",
+          "author": {
+            "username": "dave-secret",
+            "name": "Dave-Secret",
+            "bot": false
+          },
+          "created_at": "2026-10-02T09:00:00Z",
+          "updated_at": "2026-10-02T12:05:00Z",
+          "merged_at": "2026-10-02T12:00:00Z",
+          "labels": [
+            "bug"
+          ],
+          "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/5",
+          "source_branch": "feature",
+          "target_branch": "main"
+        },
+        {
+          "id": 1004,
+          "iid": 4,
+          "project_id": 42,
+          "title": "MR 4 title must not leak",
+          "description": "DESCRIPTION_MUST_NOT_LEAK",
+          "state": "merged",
+          "author": {
+            "username": "erin-secret",
+            "name": "Erin-Secret",
+            "bot": false
+          },
+          "created_at": "2026-10-01T09:00:00Z",
+          "updated_at": "2026-10-01T12:05:00Z",
+          "merged_at": "2026-10-01T12:00:00Z",
+          "labels": [
+            "bug"
+          ],
+          "web_url": "https://gitlab.com/api/v4/acme/shop/-/merge_requests/4",
+          "source_branch": "feature",
+          "target_branch": "main"
+        }
+      ],
+      "query": "state=merged"
+    },
+    {
+      "path": "/api/v4/projects/acme%2Fshop/merge_requests/1",
+      "body": {
+        "id": 1001,
+        "iid": 1,
+        "project_id": 42,
+        "state": "merged",
+        "author": {
+          "username": "old-author",
+          "name": "Old",
+          "bot": false
+        },
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z",
+        "merged_at": "2026-01-02T00:00:00Z",
+        "labels": []
+      }
+    }
+  ]
+}
