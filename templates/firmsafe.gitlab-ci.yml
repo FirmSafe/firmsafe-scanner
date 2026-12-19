@@ -17,9 +17,12 @@ firmsafe_pr_compliance:
   script:
     - firmsafe check-pr --provider gitlab --repo "$CI_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --lanes safe,yours
     - firmsafe verify-export firmsafe-summary.json
+    # The dashboard needs a firmsafe release that has the render command.
+    - if firmsafe render --help > /dev/null 2>&1; then firmsafe render firmsafe-summary.json -o firmsafe-dashboard.html; fi
   artifacts:
     when: always
     paths:
       - firmsafe-summary.json
       - firmsafe-report.md
+      - firmsafe-dashboard.html
     expire_in: 30 days
