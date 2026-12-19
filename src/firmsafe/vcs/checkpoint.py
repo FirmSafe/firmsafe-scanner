@@ -25,11 +25,15 @@ from firmsafe.models import (
     CommitEvent,
     ExclusionsConfig,
     FileStat,
+    OrgProfile,
+    OversightConfig,
     PolicyConfigError,
     PrivacyConfig,
     PullRequestRecord,
     ReviewEvent,
+    SafeComplianceConfig,
     ThresholdsConfig,
+    YoursIPHygieneConfig,
 )
 from firmsafe.policy import make_tier_rule
 from firmsafe.privacy import EphemeralPseudonymizer
@@ -105,6 +109,9 @@ def repo_fingerprint(repo: str) -> str:
 
 
 def _policy_mapping(policy: CognitivePolicy) -> dict[str, Any]:
+    oversight = policy.oversight
+    yours = policy.yours_ip_hygiene
+    safe = policy.safe_compliance
     return {
         "spec_version": policy.spec_version,
         "policy_owner": policy.policy_owner,
@@ -131,6 +138,47 @@ def _policy_mapping(policy: CognitivePolicy) -> dict[str, Any]:
             "bot_authors": list(policy.exclusions.bot_authors),
             "generated_and_lockfiles": list(policy.exclusions.generated_and_lockfiles),
         },
+        "schema_version": policy.schema_version,
+        "mode": policy.mode,
+        "org_profile": {
+            "region": policy.org_profile.region,
+            "sector": policy.org_profile.sector,
+            "data_classes": list(policy.org_profile.data_classes),
+            "frameworks": list(policy.org_profile.frameworks),
+        },
+        "oversight": None
+        if oversight is None
+        else {
+            "enabled": oversight.enabled,
+            "compare_previous_window": oversight.compare_previous_window,
+            "window_days": oversight.window_days,
+            "large_pr_min_net_loc": oversight.large_pr_min_net_loc,
+            "fast_approval_max_min": oversight.fast_approval_max_min,
+            "min_contributors_k": oversight.min_contributors_k,
+            "min_large_prs_n": oversight.min_large_prs_n,
+            "contributor_window_days": oversight.contributor_window_days,
+        },
+        "yours_ip_hygiene": None
+        if yours is None
+        else {
+            "enabled": yours.enabled,
+            "copyleft_deny": list(yours.copyleft_deny),
+            "copyleft_warn": list(yours.copyleft_warn),
+            "check_source_maps": yours.check_source_maps,
+        },
+        "safe_compliance": None
+        if safe is None
+        else {
+            "enabled": safe.enabled,
+            "trigger_scope": safe.trigger_scope,
+            "max_llm_files_per_pr": safe.max_llm_files_per_pr,
+            "max_diff_chars_per_file": safe.max_diff_chars_per_file,
+            "post_inline_comments": safe.post_inline_comments,
+            "block_on_severity": safe.block_on_severity,
+            "comment_language": safe.comment_language,
+        },
+        "lanes": list(policy.lanes),
+        "context_notes": policy.context_notes,
     }
 
 
@@ -147,6 +195,10 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
         thresholds = data["thresholds"]
         exclusions = data["exclusions"]
         rules = data["tier_2_rules"]
+        if not isinstance(privacy, dict) or not isinstance(thresholds, dict):
+            raise ValueError
+        if not isinstance(exclusions, dict):
+            raise ValueError
         if not isinstance(rules, list) or not rules:
             raise ValueError
         built_rules = []
@@ -160,6 +212,26 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
                     ignore_case=item["ignore_case"],
                 )
             )
+
+        def string_tuple(value: Any) -> tuple[str, ...]:
+            if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
+                raise ValueError
+            return tuple(value)
+
+        def mapping_section(value: Any) -> dict[str, Any]:
+            if not isinstance(value, dict):
+                raise ValueError
+            return value
+
+        org = mapping_section(data["org_profile"])
+        oversight = mapping_section(data["oversight"])
+        yours = mapping_section(data["yours_ip_hygiene"])
+        safe = mapping_section(data["safe_compliance"])
+        lanes = string_tuple(data["lanes"])
+        context_notes = data["context_notes"]
+        if not isinstance(context_notes, str):
+            raise ValueError
+
         return CognitivePolicy(
             spec_version=data["spec_version"],
             policy_owner=data["policy_owner"],
@@ -176,9 +248,44 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
             ),
             tier_2_rules=tuple(built_rules),
             exclusions=ExclusionsConfig(
-                bot_authors=tuple(exclusions["bot_authors"]),
-                generated_and_lockfiles=tuple(exclusions["generated_and_lockfiles"]),
+                bot_authors=string_tuple(exclusions["bot_authors"]),
+                generated_and_lockfiles=string_tuple(exclusions["generated_and_lockfiles"]),
             ),
+            schema_version=data["schema_version"],
+            mode=data["mode"],
+            org_profile=OrgProfile(
+                region=org["region"],
+                sector=org["sector"],
+                data_classes=string_tuple(org["data_classes"]),
+                frameworks=string_tuple(org["frameworks"]),
+            ),
+            oversight=OversightConfig(
+                enabled=oversight["enabled"],
+                compare_previous_window=oversight["compare_previous_window"],
+                window_days=oversight["window_days"],
+                large_pr_min_net_loc=oversight["large_pr_min_net_loc"],
+                fast_approval_max_min=oversight["fast_approval_max_min"],
+                min_contributors_k=oversight["min_contributors_k"],
+                min_large_prs_n=oversight["min_large_prs_n"],
+                contributor_window_days=oversight["contributor_window_days"],
+            ),
+            yours_ip_hygiene=YoursIPHygieneConfig(
+                enabled=yours["enabled"],
+                copyleft_deny=string_tuple(yours["copyleft_deny"]),
+                copyleft_warn=string_tuple(yours["copyleft_warn"]),
+                check_source_maps=yours["check_source_maps"],
+            ),
+            safe_compliance=SafeComplianceConfig(
+                enabled=safe["enabled"],
+                trigger_scope=safe["trigger_scope"],
+                max_llm_files_per_pr=safe["max_llm_files_per_pr"],
+                max_diff_chars_per_file=safe["max_diff_chars_per_file"],
+                post_inline_comments=safe["post_inline_comments"],
+                block_on_severity=safe["block_on_severity"],
+                comment_language=safe["comment_language"],
+            ),
+            lanes=lanes,
+            context_notes=context_notes,
         )
     except (KeyError, TypeError, ValueError, PolicyConfigError):
         raise PolicyConfigError("checkpoint file is invalid") from None

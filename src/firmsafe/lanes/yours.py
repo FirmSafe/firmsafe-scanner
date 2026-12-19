@@ -103,12 +103,20 @@ _KNOWN_LICENSES: dict[str, str] = {
     "apache-1.1": "Apache-1.1",
     "apache-2.0": "Apache-2.0",
     "apache2": "Apache-2.0",
+    "apache license (2.0)": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "apache software license 2.0": "Apache-2.0",
     "artistic-2.0": "Artistic-2.0",
     "blueoak-1.0.0": "BlueOak-1.0.0",
+    "bsd 2-clause": "BSD-2-Clause",
+    "bsd 3-clause": "BSD-3-Clause",
     "bsd-2-clause": "BSD-2-Clause",
     "bsd-2-clause-patent": "BSD-2-Clause-Patent",
+    "bsd-2-clause license": "BSD-2-Clause",
     "bsd-3-clause": "BSD-3-Clause",
     "bsd-3-clause-clear": "BSD-3-Clause-Clear",
+    "bsd-3-clause license": "BSD-3-Clause",
     "bsd-4-clause": "BSD-4-Clause",
     "bsl-1.0": "BSL-1.0",
     "boost": "BSL-1.0",
@@ -118,6 +126,8 @@ _KNOWN_LICENSES: dict[str, str] = {
     "cc0-1.0": "CC0-1.0",
     "cddl-1.0": "CDDL-1.0",
     "cddl-1.1": "CDDL-1.1",
+    "commercial": "Commercial",
+    "commercial license": "Commercial",
     "curl": "curl",
     "epl-1.0": "EPL-1.0",
     "epl-2.0": "EPL-2.0",
@@ -149,6 +159,8 @@ _KNOWN_LICENSES: dict[str, str] = {
     "lgplv3": "LGPL-3.0-only",
     "libpng": "Libpng",
     "mit": "MIT",
+    "mit license": "MIT",
+    "the mit license": "MIT",
     "mit-0": "MIT-0",
     "mpl-1.1": "MPL-1.1",
     "mpl-2.0": "MPL-2.0",
@@ -157,6 +169,8 @@ _KNOWN_LICENSES: dict[str, str] = {
     "postgresql": "PostgreSQL",
     "psf-2.0": "PSF-2.0",
     "python-2.0": "Python-2.0",
+    "ruby": "Ruby",
+    "ruby license": "Ruby",
     "sspl": "SSPL-1.0",
     "sspl-1.0": "SSPL-1.0",
     "unicode-3.0": "Unicode-3.0",
@@ -184,11 +198,34 @@ _UNKNOWN_TOKENS: frozenset[str] = frozenset(
 _TOKEN_RE = re.compile(
     r"\s*(\(|\)|\bAND\b|\bOR\b|\bWITH\b|[A-Za-z0-9.+:@/_-]+)", re.IGNORECASE
 )
+_SIMPLE_TOKEN_KEY_RE = re.compile(r"[a-z0-9.+:@/_-]+")
+# Registry license names can contain spaces, commas or parentheses. Those are
+# matched as whole names before tokenizing, and only a canonical id from the
+# table above can come out of them; the raw name is never trusted or echoed.
+_LICENSE_NAME_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9.+:@/_-])" + re.escape(key) + r"(?![A-Za-z0-9.+:@/_-])",
+            re.IGNORECASE,
+        ),
+        canonical,
+    )
+    for key, canonical in sorted(
+        _KNOWN_LICENSES.items(), key=lambda item: len(item[0]), reverse=True
+    )
+    if _SIMPLE_TOKEN_KEY_RE.fullmatch(key) is None
+)
 
 
 def _normalize_key(value: str) -> str:
     text = value.strip().strip("\"'()")
     text = re.sub(r"\s+", " ", text).strip().lower()
+    return text
+
+
+def _normalize_license_names(text: str) -> str:
+    for pattern, canonical in _LICENSE_NAME_PATTERNS:
+        text = pattern.sub(canonical, text)
     return text
 
 
@@ -259,12 +296,13 @@ class _LicenseClassifier:
         text = raw.strip()
         if not text:
             return YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN"
+        text = _normalize_license_names(text)
         tokens: list[str] = []
         position = 0
         while position < len(text):
             match = _TOKEN_RE.match(text, position)
-            if match is None:
-                break
+            if match is None or match.end() == position:
+                return YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN"
             tokens.append(match.group(1))
             position = match.end()
             while position < len(text) and text[position].isspace():
@@ -272,16 +310,20 @@ class _LicenseClassifier:
         if not tokens:
             return YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN"
         try:
-            rank, rule, spdx_id = self._parse_or(tokens, 0)[0]
-        except (IndexError, ValueError):
+            node, end = self._parse_or(tokens, 0)
+            if end != len(tokens):
+                raise ValueError("unexpected trailing license tokens")
+        except (IndexError, ValueError, RecursionError):
             return YOURS_RULE_UNKNOWN_LICENSE, "UNKNOWN"
-        return rule, spdx_id
+        return node[1], node[2]
 
     def _parse_or(self, tokens: list[str], index: int) -> tuple[tuple[int, str | None, str], int]:
         node, index = self._parse_and(tokens, index)
         while index < len(tokens) and tokens[index].upper() == "OR":
             right, index = self._parse_and(tokens, index + 1)
-            node = min(node, right, key=lambda item: item[0])
+            # A dual-license entry must not hide a copyleft branch behind a
+            # permissive, commercial or unknown one.
+            node = max(node, right, key=lambda item: item[0])
         return node, index
 
     def _parse_and(self, tokens: list[str], index: int) -> tuple[tuple[int, str | None, str], int]:
