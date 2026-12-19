@@ -3,7 +3,8 @@
   variables:
     # Pin to a full 40-character commit hash (recommended). A tag such as
     # "v0.2.0" also works here, but a tag can be moved.
-    FIRMSAFE_VERSION: "39765a22f7b9e5cc356eb8a16229ab5d13daba4f"
+    # The default is the commit that the v0.2.0 tag points to.
+    FIRMSAFE_VERSION: "db07d1472cd33d99d0dca67587e3c6300b75ca08"
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
     - python -m pip install --no-cache-dir "git+https://github.com/FirmSafe/firmsafe-scanner@${FIRMSAFE_VERSION}"
