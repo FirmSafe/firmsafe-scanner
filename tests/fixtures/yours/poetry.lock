@@ -1,0 +1,44 @@
+[[package]]
+name = "permissive-py"
+version = "1.0.0"
+description = "A permissively licensed fixture package"
+optional = false
+python-versions = ">=3.9"
+license = "MIT"
+
+[[package]]
+name = "agpl-py"
+version = "2.0.0"
+description = "A denied license fixture package"
+optional = false
+python-versions = ">=3.9"
+license = "AGPL-3.0-only"
+
+[[package]]
+name = "gpl-py"
+version = "3.0.0"
+description = "A denied license fixture package"
+optional = false
+python-versions = ">=3.9"
+license = "GPL-3.0-or-later"
+
+[[package]]
+name = "lgpl-py"
+version = "1.0.0"
+description = "A warned license fixture package"
+optional = false
+python-versions = ">=3.9"
+license = "LGPL-3.0-only"
+
+[[package]]
+name = "sspl-py"
+version = "1.0.0"
+description = "A denied license fixture package"
+optional = false
+python-versions = ">=3.9"
+license = "SSPL-1.0"
+
+[metadata]
+lock-version = "2.0"
+python-versions = "^3.11"
+content-hash = "fixture"

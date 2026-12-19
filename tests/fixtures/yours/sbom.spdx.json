@@ -1,0 +1,38 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "fixture-spdx",
+  "packages": [
+    {
+      "name": "spdx-permissive",
+      "versionInfo": "1.0.0",
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0"
+    },
+    {
+      "name": "spdx-agpl",
+      "versionInfo": "4.0.0",
+      "licenseConcluded": "AGPL-3.0-or-later",
+      "licenseDeclared": "AGPL-3.0-or-later"
+    },
+    {
+      "name": "spdx-declared-gpl",
+      "versionInfo": "2.0.0",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "GPL-2.0-only"
+    },
+    {
+      "name": "spdx-warn",
+      "versionInfo": "0.4.0",
+      "licenseConcluded": "MPL-2.0",
+      "licenseDeclared": "MIT"
+    },
+    {
+      "name": "spdx-unknown",
+      "versionInfo": "0.1.0",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION"
+    }
+  ]
+}

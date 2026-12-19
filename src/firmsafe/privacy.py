@@ -15,12 +15,23 @@ _BOT_USER_TYPE = "bot"
 
 
 class EphemeralPseudonymizer:
-    """Per-process HMAC pseudonymizer. The key lives only in this object."""
+    """Per-process HMAC pseudonymizer. The key lives only in this object.
+
+    A resumed checkpoint passes its checkpoint-scoped key so tokens of partial
+    results keep the same identity across the two processes. Outside a
+    checkpoint the key is generated with ``os.urandom(32)`` and discarded at
+    exit.
+    """
 
     __slots__ = ("_key",)
 
-    def __init__(self) -> None:
-        self._key = os.urandom(32)
+    def __init__(self, *, key: bytes | None = None) -> None:
+        if key is None:
+            self._key = os.urandom(32)
+        else:
+            if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
+                raise ValueError("pseudonymizer key must be 32 bytes")
+            self._key = bytes(key)
 
     def token(self, raw: str) -> str:
         """Return the HMAC-SHA256 token for a login or SHA. Never store the input."""
@@ -28,6 +39,10 @@ class EphemeralPseudonymizer:
             raise TypeError("pseudonymizer input must be a string")
         digest = hmac.new(self._key, raw.strip().lower().encode("utf-8"), hashlib.sha256)
         return digest.hexdigest()
+
+    def checkpoint_key(self) -> bytes:
+        """Return the key for a checkpoint file; never include it in an export."""
+        return self._key
 
     def __repr__(self) -> str:
         return "EphemeralPseudonymizer(<key redacted>)"

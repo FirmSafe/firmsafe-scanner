@@ -2,9 +2,9 @@
 
 **Find out where large pull requests to critical code are merged without a real review.**
 
-`firmsafe` is an open-source command-line tool and GitHub Action that measures review depth in the directories where a weak review costs the most: payments, authentication, ledgers, migrations. It works from GitHub pull request metadata, file paths and the path patterns of `CODEOWNERS` only. It stores no source code, writes no personal data, and ships with a small verifier you can run yourself.
+`firmsafe` is an open-source command-line tool and GitHub Action that measures review depth in the directories where a weak review costs the most: payments, authentication, ledgers, migrations. It works from GitHub or GitLab pull/merge request metadata, file paths and the path patterns of `CODEOWNERS` only. It stores no source code, writes no personal data, and ships with a small verifier you can run yourself.
 
-This page documents version 0.1.0.
+This page documents version 0.2.0.
 
 ## Why firmsafe
 
@@ -20,8 +20,8 @@ firmsafe turns that into an aggregate signal for each critical directory:
 ## How a scan works
 
 1. **Load the policy.** `COGNITIVE.md` lists the critical paths (Tier 2) and the files to ignore.
-2. **List merged pull requests.** The scan walks closed pull requests newest first and stops when it passes the lookback window.
-3. **Discard diffs immediately.** GitHub returns each changed file's diff in its response. firmsafe removes the diff and file URLs from each record before doing anything else with it.
+2. **List merged pull requests.** The scan walks closed pull or merge requests newest first and stops when it passes the lookback window.
+3. **Discard diffs immediately.** GitHub and GitLab return each changed file's diff in its response. firmsafe removes the diff and file URLs from each record before doing anything else with it.
 4. **Group files into modules.** Each file is matched against the Tier 2 patterns. Files that match exclusions such as lockfiles are dropped first.
 5. **Set aside removals and count copies once.** A change that only removes code does not make a pull request large. Copies of one change across branches are folded into one sample entry.
 6. **Apply two thresholds.** Metrics are published for a module only when enough distinct people contributed to it and enough large pull requests touched it.
@@ -56,13 +56,19 @@ jobs:
           fetch-depth: 1
 
       - name: Scan review depth
-        uses: firmsafe/firmsafe@<COMMIT_SHA> # firmsafe v0.1.0, pinned to a commit
+        uses: firmsafe/firmsafe@<FULL_40_HEX_COMMIT> # firmsafe v0.2.0, pinned to a commit
         with:
           policy: COGNITIVE.md
           days: 90
 ```
 
 The action adds `firmsafe-report.md` to the job summary and uploads both files as job artifacts. See [GitHub Action reference](#github-action-reference) for all inputs.
+
+### GitLab CI
+
+Include `templates/firmsafe.gitlab-ci.yml` in a GitLab pipeline. Its `firmsafe_pr_compliance` job runs on merge request events, calls `firmsafe check-pr --provider gitlab --repo "$CI_PROJECT_PATH" --pr "$CI_MERGE_REQUEST_IID" --lanes safe,yours`, then `firmsafe verify-export firmsafe-summary.json`, and keeps the summary and report as artifacts. Set `GITLAB_TOKEN` (or use the CI job token through `CI_JOB_TOKEN`) and, for a self-managed instance, `GITLAB_API_URL` such as `https://gitlab.example.com/api/v4`. Tokens are sent only to the configured API host and are never printed or written to an output.
+
+Pin `FIRMSAFE_VERSION` to the full 40-character commit hash of the firmsafe release you are installing; that is the recommended setting because a tag can be moved. A release tag such as `v0.2.0` is also accepted if you prefer it.
 
 ### Option B: local command line
 
@@ -119,13 +125,17 @@ GitHub allows 60 API requests per hour without a token. A scan needs one request
 
 ### Pin the action to a commit
 
-Replace `<COMMIT_SHA>` with the full 40-character commit hash of the release you want to run. You find it on the release page, or with:
+The action reference and examples use `<FULL_40_HEX_COMMIT>`; replace it with the full 40-character commit hash of the release you want to run, never a branch or movable tag. You find it on the release page, or with:
 
 ```bash
-git ls-remote https://github.com/firmsafe/firmsafe.git refs/tags/v0.1.0
+git ls-remote https://github.com/firmsafe/firmsafe.git refs/tags/v0.2.0
 ```
 
-If the command prints two hashes, use the one followed by `^{}`, which is the commit the tag points to. Add the version number as a comment so that later updates are easy to review.
+If the command prints two hashes, use the one followed by `^{}`, which is the commit the tag points to. Add the version number as a comment so that later updates are easy to review:
+
+```yaml
+- uses: firmsafe/firmsafe@0123456789abcdef0123456789abcdef01234567 # firmsafe v0.2.0
+```
 
 ## Define a policy with COGNITIVE.md
 
@@ -232,7 +242,8 @@ When a declared pattern starts with a wildcard and its folder name occurs more t
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--repo OWNER/REPO` | `$GITHUB_REPOSITORY` | Repository to scan. |
+| `--provider github\|gitlab` | `github` | Version control provider to scan. |
+| `--repo OWNER/REPO` | `$GITHUB_REPOSITORY` or `$CI_PROJECT_PATH` | Repository to scan. GitLab project paths may include subgroups. |
 | `--policy PATH` | `COGNITIVE.md` | Path to the policy file. |
 | `--heuristic-tiers` | off | Scan without a policy file when it is missing or invalid, using what the repository declares, its file tree and folder keywords. |
 | `--days N` | policy `window_days`, then `90` | Scan window in days, from 1 to 366. |
@@ -240,15 +251,79 @@ When a declared pattern starts with a wildcard and its folder name occurs more t
 | `--out-json PATH` | `firmsafe-summary.json` | Machine-readable output. |
 | `--out-md PATH` | `firmsafe-report.md` | Human-readable report. |
 | `--fail-on-high-risk` | off | Exit with code 1 when any module is flagged `HIGH_REVIEW_COMPRESSION`. |
+| `--checkpoint-file PATH` | off | Write resumable scan state on exit code 4 and resume from it on the next run. The file is deleted when a scan completes. |
+| `--mode internal\|diligence` | policy `mode`, then `internal` | Privacy mode. Diligence mode also requires `--authorize-diligence-export`. |
+| `--authorize-diligence-export` | off | Explicitly authorize an aggregate diligence export. Must be combined with `--mode diligence`. |
+| `--sbom PATH` | none | SBOM file (CycloneDX or SPDX JSON) for the yours license lane. Repeatable. |
+| `--push-receipt` | off | Push the verified export to the configured ledger. Also requires `FIRMSAFE_LEDGER_TOKEN` and an endpoint. |
+| `--endpoint URL` | `FIRMSAFE_LEDGER_URL` | Ledger endpoint for `--push-receipt`. `--ledger-endpoint` is an alias. |
 
-Two environment variables are read:
+These environment variables are read:
 
 | Variable | Meaning |
 | --- | --- |
 | `GITHUB_TOKEN` | Token for the GitHub API. Optional for public repositories, required for private ones. |
 | `GITHUB_API_URL` | GitHub API base URL. Defaults to `https://api.github.com`. GitHub Enterprise Server sets it automatically in Actions. |
+| `GITLAB_TOKEN` | Token for the GitLab API, sent as `PRIVATE-TOKEN` only to `GITLAB_API_URL`. Never printed or written. |
+| `CI_JOB_TOKEN` | Fallback GitLab job token, sent as `JOB-TOKEN` only when `GITLAB_TOKEN` is unset. |
+| `GITLAB_API_URL` | GitLab API base URL. Defaults to `https://gitlab.com/api/v4`; set it for a self-managed instance. |
+| `CI_PROJECT_PATH` | Default GitLab project path for `--repo` when `--provider gitlab` is used. |
+| `FIRMSAFE_LEDGER_TOKEN` | Opt-in ledger token for `--push-receipt`. Sent only to the configured ledger endpoint and never logged, echoed, stored or exported. |
+| `FIRMSAFE_LEDGER_URL` | Default ledger endpoint URL for `--push-receipt` when `--endpoint` is not given. |
 
 The scan verifies its own JSON before it writes the report. If the JSON fails verification, the report is not written and the scan exits with code 2.
+
+When `compare_previous_window` is enabled in a version 2 policy, the scan also reads the previous window of the same length and compares each reported module with it. That reads about twice the pull requests, and every request still counts against `--max-api-requests` and the hourly quota checks.
+
+### Check a pull or merge request
+
+`firmsafe check-pr` checks one pull or merge request, or a local unified diff:
+
+```bash
+firmsafe check-pr --repo OWNER/REPO --pr 42 --lanes safe,yours
+firmsafe check-pr --local-diff main..HEAD --policy COGNITIVE.md
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--pr NUM` | required unless `--local-diff` is set | Pull or merge request number. |
+| `--local-diff PATH_OR_RANGE` | off | Read a unified diff file or a git diff range such as `main..HEAD` without calling a VCS API. |
+| `--provider github\|gitlab` | `github` | Version control provider. |
+| `--repo OWNER/REPO` | provider environment variable | Repository or project path. |
+| `--policy PATH` | `COGNITIVE.md` | Path to the policy file. |
+| `--heuristic-tiers` | off | Check without a policy file when it is missing or invalid. |
+| `--days N` | policy `window_days`, then `90` | Window in days, from 1 to 366. |
+| `--lanes safe,yours` | `safe,yours` | Comma-separated lanes to run (`safe`, `yours`, `oversight`). |
+| `--post-comments` | off | Post one marker summary comment and inline comments for safe findings after the export passes verification. Comments hold only structured fields: no diff text, model prose or personal data. |
+| `--sarif PATH` | off | Write SARIF 2.1.0 findings from structured metadata only. |
+| `--max-api-requests N` | `800` | Hard limit on API requests for one check. |
+| `--out-json PATH` | `firmsafe-summary.json` | Machine-readable output. |
+| `--out-md PATH` | `firmsafe-report.md` | Human-readable report. |
+| `--mode internal\|diligence` | policy `mode`, then `internal` | Privacy mode. Diligence mode also requires `--authorize-diligence-export`. |
+| `--authorize-diligence-export` | off | Explicitly authorize an aggregate diligence export with `--mode diligence`. |
+| `--sbom PATH` | none | SBOM file for the yours lane. Repeatable. |
+| `--push-receipt` | off | Push the verified export to the configured ledger. Also requires `FIRMSAFE_LEDGER_TOKEN` and an endpoint. |
+| `--endpoint URL` | `FIRMSAFE_LEDGER_URL` | Ledger endpoint for `--push-receipt`. `--ledger-endpoint` is an alias. |
+
+The safe lane sends sanitized diff text only to the model endpoint you configure with `FIRMSAFE_LLM_PROVIDER`, `FIRMSAFE_LLM_MODEL`, `FIRMSAFE_LLM_BASE_URL` and `FIRMSAFE_LLM_API_KEY` (or the cloud provider's own credentials for Bedrock and Vertex). With the safe lane off no diff leaves the runner. The yours lane reads local lockfiles, manifests, SBOM files and source-map configuration only; it makes no network or model calls.
+
+### Push a verified receipt (`sync`)
+
+Receipt sync is off by default. `--push-receipt` on `scan` or `check-pr`, or the explicit `sync` command, runs only when both `--push-receipt` and `FIRMSAFE_LEDGER_TOKEN` are given and an endpoint is configured:
+
+```bash
+export FIRMSAFE_LEDGER_TOKEN="<ledger-token>"
+firmsafe sync firmsafe-summary.json --endpoint https://ledger.example.test/v1/receipts --push-receipt
+firmsafe scan --repo OWNER/REPO --push-receipt --endpoint https://ledger.example.test/v1/receipts
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `PATH` (positional) | required | Summary export to verify and send. |
+| `--push-receipt` | off | Explicitly enable the receipt push. Required by every sync path. |
+| `--endpoint URL` | `FIRMSAFE_LEDGER_URL` | Ledger endpoint URL. `--ledger-endpoint` is an alias. |
+
+The export is verified again before anything is sent. If verification fails, nothing is sent and the export file is deleted (regular files only, never a symbolic link), with exit code 2. Only the exact verified export bytes are POSTed, with the `X-FirmSafe-SHA256` header set to the SHA-256 of those bytes; no other receipt data is added. The ledger token is sent only to the configured endpoint, never logged, echoed, stored or exported, and redirects are refused. Missing `--push-receipt`, token or endpoint exits with code 3; a ledger HTTP or network failure exits with code 4.
 
 ### What firmsafe asks GitHub for
 
@@ -288,53 +363,115 @@ The scan makes one request per merged pull request in the lookback window, plus 
 
 A busy repository needs a larger limit or a shorter window. For example, `--max-api-requests 2000` is within what a token allows per hour.
 
+### Resume after exit code 4
+
+Large scans can exceed one hour's GitHub quota. Pass `--checkpoint-file .firmsafe-checkpoint.json` and run the same command again later:
+
+```bash
+firmsafe scan --repo OWNER/REPO --days 180 --checkpoint-file .firmsafe-checkpoint.json
+```
+
+The first run exits with code 4, writes the position it reached, the scan parameters, a checkpoint-scoped pseudonymization key and pseudonymized partial results, and sends no export. The next run validates that the checkpoint matches the repository and policy, continues from the saved position without repeating finished requests, and deletes the checkpoint when the scan completes. The checkpoint holds no account names, commit hashes, pull request titles, file contents or diffs; it is never exported and is written with owner-only permissions. A checkpoint from a different repository or policy exits with code 3. Delete the file to start a fresh scan instead.
+
+Diffs remain off by default: scans discard every patch and file URL as soon as the response arrives. The safe lane is opt-in for `check-pr`; even then diffs stay in memory only and are never written to an export, report, comment or checkpoint.
+
 ## Read the results
 
 ### Summary file
 
-`firmsafe-summary.json` contains aggregate numbers only. This example shows the structure. The numbers are illustrative.
+`firmsafe-summary.json` contains aggregate numbers and structured findings only. A version 2 policy, `--mode`, or diligence mode writes schema `0.2.0`; a version 1 policy scan keeps writing schema `0.1.0`, which the verifier still accepts. This example shows the schema 0.2.0 structure. The numbers are illustrative.
 
 ```json
 {
-  "schema_version": "0.1.0",
+  "schema_version": "0.2.0",
   "generated_at_utc": "2027-01-18T09:00:00Z",
-  "window_days": 90,
-  "policy_mode": "explicit",
+  "scanner_version": "0.2.0",
+  "vcs_provider": "github",
+  "run_type": "scan",
+  "mode": "internal",
+  "policy_mode": "cognitive_md",
+  "policy_sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+  "frameworks_active": [
+    "ISO_27001_2022",
+    "SOC_2",
+    "GDPR",
+    "DORA"
+  ],
   "privacy_policy": {
+    "source_code_persisted": false,
+    "llm_egress_target": "none",
     "min_contributors_k": 3,
     "min_large_prs_n": 3,
     "contributor_window_days": 180
   },
-  "repo_overview": {
-    "total_merged_prs_analyzed": 312,
-    "bots_and_excluded_prs_skipped": 74,
-    "tier_2_merged_prs": 43,
-    "tier_2_pr_share_pct": 13.8
-  },
-  "tier_2_modules": [
-    {
-      "module_path": "services/billing",
-      "status": "REPORTED",
-      "basis": "COGNITIVE_MD",
-      "large_tier2_pr_count": 9,
-      "folded_duplicate_pr_count": 4,
-      "zero_comment_approval_rate": 0.444,
-      "fast_uncommented_approval_rate": 0.222,
-      "median_last_push_to_approval_min": 4.2,
-      "post_first_review_commit_ratio": 0.111,
-      "risk_flag": "HIGH_REVIEW_COMPRESSION"
+  "lanes": {
+    "safe_compliance": {
+      "status": "DISABLED",
+      "files_triaged": 0,
+      "files_evaluated_by_llm": 0,
+      "llm_calls_made": 0,
+      "finding_counts": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 0
+      },
+      "findings": []
     },
-    {
-      "module_path": "services/payments/ledger",
-      "status": "SUPPRESSED_K_ANONYMITY",
-      "basis": "COGNITIVE_MD"
+    "yours_ip_hygiene": {
+      "status": "DISABLED",
+      "manifests_scanned": 0,
+      "sbom_used": false,
+      "finding_counts": {
+        "COPYLEFT_DENY": 0,
+        "COPYLEFT_WARN": 0,
+        "UNKNOWN_LICENSE": 0,
+        "SOURCE_MAP": 0
+      },
+      "findings": []
     },
-    {
-      "module_path": "db",
-      "status": "SUPPRESSED_LOW_SAMPLE",
-      "basis": "COGNITIVE_MD"
+    "oversight": {
+      "status": "COMPLETED",
+      "window_days": 90,
+      "repo_overview": {
+        "total_merged_prs_analyzed": 312,
+        "bots_and_excluded_prs_skipped": 74,
+        "tier_2_merged_prs": 43,
+        "tier_2_pr_share_pct": 13.8
+      },
+      "tier_2_modules": [
+        {
+          "module_path": "services/billing",
+          "status": "REPORTED",
+          "basis": "COGNITIVE_MD",
+          "large_tier2_pr_count": 9,
+          "folded_duplicate_pr_count": 4,
+          "zero_comment_approval_rate": 0.444,
+          "fast_uncommented_approval_rate": 0.222,
+          "median_last_push_to_approval_min": 4.2,
+          "post_first_review_commit_ratio": 0.111,
+          "risk_flag": "HIGH_REVIEW_COMPRESSION",
+          "drift_delta": {
+            "zero_comment_approval_rate_delta": 0.111,
+            "median_approval_min_delta": -1.2,
+            "direction": "DEGRADING"
+          },
+          "concentration_risk": "HEALTHY"
+        },
+        {
+          "module_path": "services/payments/ledger",
+          "status": "SUPPRESSED_K_ANONYMITY",
+          "basis": "COGNITIVE_MD"
+        },
+        {
+          "module_path": "db",
+          "status": "SUPPRESSED_LOW_SAMPLE",
+          "basis": "COGNITIVE_MD"
+        }
+      ],
+      "diligence_continuity": null
     }
-  ]
+  }
 }
 ```
 
@@ -342,19 +479,38 @@ A busy repository needs a larger limit or a shorter window. For example, `--max-
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | Version of the summary format. Always `0.1.0`. |
+| `schema_version` | Version of the summary format: `0.2.0` for version 2 policies and explicit modes, `0.1.0` for version 1 policy scans. |
 | `generated_at_utc` | Time the scan finished, in UTC. |
-| `window_days` | Scan window that was used. |
-| `policy_mode` | `explicit` for a `COGNITIVE.md` policy, `heuristic` for built-in patterns. |
-| `privacy_policy` | The three thresholds that were applied. |
-| `repo_overview.total_merged_prs_analyzed` | Merged pull requests written by people in the scan window, with at least one file left after exclusions. |
-| `repo_overview.bots_and_excluded_prs_skipped` | Pull requests in the scan window skipped because a bot wrote them or every changed file matched an exclusion. |
-| `repo_overview.tier_2_merged_prs` | Of the analyzed pull requests, those that changed at least one Tier 2 file. |
-| `repo_overview.tier_2_pr_share_pct` | `tier_2_merged_prs` as a percentage of `total_merged_prs_analyzed`. |
-| `tier_2_modules` | One entry per Tier 2 module touched by a merged pull request written by a person during the contributor window (at least 180 days). Numbers are computed only from pull requests inside the scan window, so a module touched only by older pull requests appears as suppressed. |
+| `scanner_version` | Version of the scanner that wrote the export. |
+| `vcs_provider` | `github` or `gitlab`. |
+| `run_type` | `scan`, `pr_check` or `local_diff`. |
+| `mode` | `internal` by default. `diligence` only with `--mode diligence` and `--authorize-diligence-export`. |
+| `policy_mode` | `cognitive_md` for a `COGNITIVE.md` policy, `heuristic` for built-in patterns. |
+| `policy_sha256` | SHA-256 of the policy file bytes, or of the effective policy mapping in heuristic mode. |
+| `frameworks_active` | Frameworks declared in the policy's `org_profile.frameworks`. |
+| `privacy_policy.source_code_persisted` | Always `false`. |
+| `privacy_policy.llm_egress_target` | `none`, or the customer model provider when the safe lane sent sanitized diff text. |
+| `privacy_policy.min_contributors_k`, `min_large_prs_n`, `contributor_window_days` | The three thresholds that were applied. |
+| `lanes.safe_compliance` | Status, file and model call counts, severity counts and structured findings (`finding_id`, `control_id`, `signal_category`, `severity`, `confidence`, `module_path`, `file_path`, `line_number`, `framework_clauses`, `deal_consequence_tag`). No model prose or rationale is stored. |
+| `lanes.yours_ip_hygiene` | Status, manifest count, `sbom_used`, rule counts and structured findings (`rule_id`, `severity`, `manifest_path`, `package_name`, `package_version`, `spdx_id`, `deal_consequence_tag`). |
+| `lanes.oversight.window_days` | Scan window that was used. |
+| `lanes.oversight.repo_overview.total_merged_prs_analyzed` | Merged pull requests written by people in the scan window, with at least one file left after exclusions. |
+| `lanes.oversight.repo_overview.bots_and_excluded_prs_skipped` | Pull requests in the scan window skipped because a bot wrote them or every changed file matched an exclusion. |
+| `lanes.oversight.repo_overview.tier_2_merged_prs` | Of the analyzed pull requests, those that changed at least one Tier 2 file. |
+| `lanes.oversight.repo_overview.tier_2_pr_share_pct` | `tier_2_merged_prs` as a percentage of `total_merged_prs_analyzed`. |
+| `lanes.oversight.tier_2_modules` | One entry per Tier 2 module touched by a merged pull request written by a person during the contributor window (at least 180 days). Numbers are computed only from pull requests inside the scan window, so a module touched only by older pull requests appears as suppressed. |
 | `tier_2_modules[].module_path` | Directory path of the module. |
 | `tier_2_modules[].status` | `REPORTED`, `SUPPRESSED_K_ANONYMITY` or `SUPPRESSED_LOW_SAMPLE`. See [Suppressed modules](#suppressed-modules). |
 | `tier_2_modules[].basis` | What found the module: `COGNITIVE.md` (`COGNITIVE_MD`), a `CODEOWNERS` file (`CODEOWNERS`), a branch rule (`BRANCH_RULE`), the file tree (`FILE_TREE`) or a folder keyword (`KEYWORD`). When more than one found it, the best-founded one is named. |
+| `tier_2_modules[].drift_delta` | Change against the previous window (`zero_comment_approval_rate_delta`, `median_approval_min_delta`, `direction`: `IMPROVING`, `STABLE` or `DEGRADING`), or `null` when comparison is off or the previous report was suppressed. |
+| `tier_2_modules[].concentration_risk` | `HEALTHY` or `MODERATE_CONCENTRATION` when one pseudonymous contributor's share of module participation is above 70%. Only reported modules carry it. |
+| `lanes.oversight.diligence_continuity` | Always `null` in internal mode. In diligence mode, aggregate counts only: `single_maintainer_module_count`, `unowned_tier2_module_count` and `modules_by_concentration_bucket`. |
+
+### Drift comparison and diligence mode
+
+When a version 2 policy sets `oversight.compare_previous_window: true`, the scan reads the previous window of the same length and compares each reported module's zero-comment approval rate and median approval latency with it. A module that was suppressed in the previous window has no delta, so small-sample suppression is never worked around. The extra pull requests count against `--max-api-requests` and the quota checks.
+
+Diligence mode is opt-in for deal-readiness summaries. Both flags are required: `firmsafe scan --mode diligence --authorize-diligence-export`. It exports the same oversight and lane findings plus aggregate continuity counts (single-maintainer modules, unowned Tier 2 modules and how many modules fall in each concentration bucket). It never exports account names, individual scores, data about one person or a module ranking. Omitting either flag, or passing `--authorize-diligence-export` without `--mode diligence`, exits with code 3.
 
 ### What the metrics count
 
@@ -417,34 +573,38 @@ With the default 90-day window, many modules in a mid-sized repository are suppr
 
 `firmsafe-report.md` is a one-page summary for engineering leaders and auditors:
 
-1. **Run details and privacy notice.** The window, the policy mode, the pull request counts, and what firmsafe does with personal data.
-2. **Module table.** One row per module with its path, what found it (`Found by`), the number of distinct large changes and copied pull requests folded, each review metric, the risk flag, or the reason it was suppressed. A short list above the table explains the `Found by` values in plain words, and a note below explains copy folding and removals.
-3. **SOC 2 crosswalk.** See [SOC 2 crosswalk](#soc-2-crosswalk).
-4. **Next step.** For each module flagged `HIGH_REVIEW_COMPRESSION`, the report suggests a 30-minute voluntary pairing exercise run without AI assistance, to check whether the team's runbooks cover the module.
+1. **Run details and privacy notice.** The window, modes, provider, policy mode, pull request counts, and what firmsafe does with personal data.
+2. **Module table.** One row per module with its path, what found it (`Found by`), the number of distinct large changes and copied pull requests folded, each review metric, the risk flag, concentration risk, drift against the previous window, or the reason it was suppressed. A short list above the table explains the `Found by` values in plain words, and a note below explains copy folding and removals.
+3. **Continuity aggregate.** Only in diligence mode: the aggregate counts described under [Drift comparison and diligence mode](#drift-comparison-and-diligence-mode).
+4. **Lane findings.** License and source-map findings from the yours lane, and structured compliance findings from the safe lane. Model rationale and remediation prose are never written to the export or the report; they are not stored at all.
+5. **SOC 2 crosswalk.** See [SOC 2 crosswalk](#soc-2-crosswalk).
+6. **Next step.** For each module flagged `HIGH_REVIEW_COMPRESSION`, the report suggests a 30-minute voluntary pairing exercise run without AI assistance, to check whether the team's runbooks cover the module.
 
-Directory names are escaped before they go into the table, so a name containing `|` or `<` cannot break the table or inject markup.
+Directory names are escaped before they go into the table, so a name containing `|` or `<` cannot break the table or inject markup. `--sarif PATH` writes the same structured findings as SARIF 2.1.0.
 
 ## Verify the export yourself
 
-You do not have to trust the scanner. A separate verifier reads the export and checks that it contains nothing but aggregate numbers.
+You do not have to trust the scanner. A separate verifier reads the export and checks that it contains nothing but aggregate numbers and structured findings. It accepts both schema versions: `0.1.0` and `0.2.0`.
 
 ```bash
 python scripts/verify_export.py firmsafe-summary.json
 ```
 
 ```text
-[FIRMSAFE-VERIFY-PASS] verifier=0.1.0 sha256=<digest of the verified file>
+[FIRMSAFE-VERIFY-PASS] verifier=0.2.0 sha256=<digest of the verified file bytes>
 ```
 
-`firmsafe verify-export PATH` runs the same checks and accepts `--keep-on-fail`.
+`firmsafe verify-export PATH` runs the same checks and accepts `--keep-on-fail`. `firmsafe sync PATH --push-receipt --endpoint URL` runs the same checks again and pushes a passing receipt to the ledger when `FIRMSAFE_LEDGER_TOKEN` is set; see [Push a verified receipt](#push-a-verified-receipt-sync). The `sha256` value is the hash of the verified file bytes, so a published receipt can be reproduced with `sha256sum`.
 
-The verifier uses only the Python standard library, so it runs with no packages installed. It is small enough to read in a few minutes. It checks:
+The verifier uses only the Python standard library and runs on Python 3.10 or newer with no packages installed. It is small enough to read in a few minutes. It checks:
 
 - **Exact key lists.** Every object may contain only the keys of its kind, and required keys must be present.
 - **Types and floors.** Numbers must be numbers, integers must be integers and not `true` or `false`, thresholds and counts must respect their minimums (3 for a reported change count, 0 for folded copies), and a suppressed module must not carry any count.
-- **Allowed values.** Statuses, risk flags and policy mode must be one of the documented values, and `module_path` must be a plain directory path.
-- **No identifiers or code.** Every string in the file is scanned for line breaks, email addresses, `@handles` at the start of a value or after whitespace (a `@` inside a path, such as `packages/@acme/core`, is not a handle; a module path that starts with `@` is), 40- and 64-character hexadecimal digests such as commit hashes, and diff or code markers such as `@@`, `diff --git`, `def name(` and `SELECT`. Curly braces and semicolons count as code, with one exception: a module path may hold route placeholders such as `{id}` or `{session_id}`, meaning a brace pair around 1 to 64 letters, digits, `_`, `.` or `-`. That exception applies to the value of `module_path` only. Any other brace, such as an empty pair, a nested pair or a pair that holds spaces, quotes or a colon, is still refused as code, and so is a brace in every other string. A digest, an email address, a handle or code inside, next to or split over placeholders is still caught.
+- **Allowed values.** Statuses, risk flags, modes and policy modes must be one of the documented values, and paths must be plain paths.
+- **Forbidden keys.** In schema 0.2.0 no key anywhere may be named `patch`, `diff`, `raw_url`, `source`, `snippet`, `code`, `rationale`, `author`, `username`, `reviewer`, `email`, `commit_sha`, `commit_hash`, `pr_number`, `mr_iid`, `title` or `body`.
+- **No identifiers, secrets or code.** Every string is scanned for line breaks, email addresses, `@handles` at the start of a value or after whitespace, 40- and 64-character hexadecimal digests such as commit hashes, secret prefixes such as `AKIA`, `ghp_`, `glpat-`, `sk_live_` and `-----BEGIN`, and diff or code markers such as `@@`, `diff --git`, `def`, `function`, `SELECT`, `import`, braces and semicolons. In schema 0.2.0 two value exceptions apply: `policy_sha256` and safe `finding_id` may hold their 64-character digests; a scoped package name such as `@scope/pkg` is allowed in a yours license finding; and an oversight `module_path` may contain `@` (for example a folder below an npm scope or a route folder). Curly braces in a module path may hold route placeholders such as `{id}` or `{session_id}`, meaning a brace pair around 1 to 64 letters, digits, `_`, `.` or `-`; any other brace is still refused as code, and a digest, email address, handle or code inside, next to or split over placeholders is still caught. The schema 0.1.0 rules keep their original stricter handle rule for module paths.
 - **Suppressed modules carry no numbers.** A module with a suppressed status must not have a count, a rate or a flag.
+- **Mode invariants.** Internal mode requires k and N of at least 3, a null `diligence_continuity` and no diligence data. Diligence mode allows only the aggregate counts and concentration buckets in `diligence_continuity`; identifiers are still refused. Diligence data in an internal export is deleted and reported as a verification failure.
 
 When a check fails, the verifier:
 
@@ -458,17 +618,19 @@ The failure line names the rule and the location of the problem. It never repeat
 
 | Code | Name | Meaning | What to do |
 | --- | --- | --- | --- |
-| 0 | `EXIT_OK` | The scan and the verification succeeded. | Read the report. |
-| 1 | `EXIT_HIGH_RISK` | The scan and the verification succeeded, and `--fail-on-high-risk` was set and at least one module is flagged high risk. | Read the report. |
-| 2 | `EXIT_VERIFY_FAIL` | The export failed verification and was deleted, unless `verify-export` was run with `--keep-on-fail`. This indicates a bug in firmsafe. | Note the rule name in the failure line and report it. |
-| 3 | `EXIT_CONFIG_ERROR` | Invalid options, a missing or invalid policy, a threshold below its floor, or an unreadable file. | Fix the command line or `COGNITIVE.md`. |
-| 4 | `EXIT_API_BUDGET` | The GitHub quota was too low, the request limit was reached, a response did not arrive within the total time limit, or GitHub returned an error. The one exception is a `404` from the `--heuristic-tiers` discovery requests when the file or rule does not exist: the scan continues. | See [Troubleshooting](#troubleshooting). |
+| 0 | `EXIT_OK` | The scan or check and the verification succeeded. | Read the report. |
+| 1 | `EXIT_HIGH_RISK` | The run and verification succeeded, and `--fail-on-high-risk` (or the policy's `block_on_severity` for `check-pr`) found a blocking risk or severity. | Read the report. |
+| 2 | `EXIT_VERIFY_FAIL` | The export failed verification and was deleted, unless `verify-export` was run with `--keep-on-fail`. | Note the rule name in the failure line and report it. |
+| 3 | `EXIT_CONFIG_ERROR` | Invalid options, a missing or invalid policy, a threshold below its floor, diligence mode requested without both `--mode diligence` and `--authorize-diligence-export`, a ledger push requested without `--push-receipt`, endpoint or `FIRMSAFE_LEDGER_TOKEN`, or an unreadable file. | Fix the command line or `COGNITIVE.md`. |
+| 4 | `EXIT_API_BUDGET` | The GitHub or GitLab quota was too low or a rate limit was reported, the request budget (`--max-api-requests`) was exhausted, a response did not arrive within the time limit, the API returned an error, the configured model endpoint failed, or the ledger request failed. The one exception is a `404` from optional discovery requests when the file or rule does not exist: the scan continues. When `--checkpoint-file` is set, the scan position is saved before exiting. | See [Troubleshooting](#troubleshooting). |
 
 ## Privacy and security
 
 ### Does firmsafe read our source code?
 
-GitHub includes each changed file's diff in its response. firmsafe removes the diff and the file URLs from each record as soon as the response arrives, before anything else looks at it. Only the file name and the added and deleted line counts remain.
+GitHub and GitLab include each changed file's diff in their responses. By default firmsafe removes the diff and the file URLs from each record as soon as the response arrives, before anything else looks at it. Only the file name and the added and deleted line counts remain. Only when the safe lane is explicitly enabled (`--lanes safe,...`) may a diff stay in memory for that run: sensitive files are dropped, secrets and high-entropy tokens are replaced, and only sanitized diff text may be sent to the model endpoint you configured. No diff is ever written to an export, report, comment or checkpoint.
+
+The yours lane reads local lockfiles, manifests, SBOM files (including `--sbom PATH`) and source-map configuration files. It makes no network or model calls and exports only structured finding fields, never file contents.
 
 With `--heuristic-tiers`, firmsafe also lists the file tree. It reads file paths only and never fetches file contents. The only file whose text it reads is `CODEOWNERS`, and it keeps only the path patterns from it.
 
@@ -476,11 +638,11 @@ The scan also receives the text of comments, review bodies and commit messages, 
 
 ### What leaves our environment?
 
-Only `GET` requests to the GitHub API, listed in [What firmsafe asks GitHub for](#what-firmsafe-asks-github-for). firmsafe has no telemetry, crash reporting or update check, and never contacts firmsafe.io or any other host. The token is sent only to the GitHub API host and is never printed.
+By default, only `GET` requests to the configured GitHub or GitLab API host, listed in [What firmsafe asks GitHub for](#what-firmsafe-asks-github-for) and the GitLab endpoint notes above. When the safe lane is on and you configure a provider, sanitized diff text goes only to the model endpoint you configured with `FIRMSAFE_LLM_PROVIDER`, `FIRMSAFE_LLM_MODEL`, `FIRMSAFE_LLM_BASE_URL` and `FIRMSAFE_LLM_API_KEY` (or the cloud provider's own credentials for Bedrock and Vertex). When `--push-receipt` and `FIRMSAFE_LEDGER_TOKEN` are given, the verified export bytes and the `X-FirmSafe-SHA256` header go only to the configured ledger endpoint. firmsafe has no telemetry, crash reporting or update check, and never contacts firmsafe.io or any other host. Each token or key is sent only to its own configured API, model or ledger host and is never printed, logged or written to an export; redirects to another host are refused.
 
 ### What does it write?
 
-Two files at the paths you choose: `firmsafe-summary.json` and `firmsafe-report.md`. `firmsafe init-policy` writes a third file, `COGNITIVE.md`, only when you run that command. firmsafe writes no cache, state or log files. The verifier deletes the summary file when it fails.
+`firmsafe-summary.json` and `firmsafe-report.md` at the paths you choose, plus `--sarif PATH` when you ask for it. `firmsafe init-policy` writes `COGNITIVE.md` only when you run that command. When you pass `--checkpoint-file PATH`, a scan writes that one checkpoint file on exit code 4 and deletes it when a scan completes; it is never an export. When you pass `--post-comments`, structured comment text is sent to the pull or merge request only after the export passed verification, and never contains diff text, model prose or personal data. firmsafe writes no other cache, state or log files. The verifier deletes the summary file when it fails.
 
 ### Which token does the scan need?
 
@@ -498,7 +660,7 @@ Yes, when the API host is reachable. Set `GITHUB_API_URL` to its API base URL, s
 
 ### Does it support GitLab, Bitbucket or CSV exports?
 
-Not in 0.1.0. See [Roadmap](#roadmap).
+GitLab is supported with `--provider gitlab` for `scan` and `check-pr`, for GitLab.com and self-managed instances through `GITLAB_API_URL`. Like the GitHub client, the GitLab provider discards diffs immediately unless the safe lane is explicitly enabled, pseudonymizes logins and commit SHAs in volatile memory, sends the token only to the configured API host, and exits with code 4 immediately on `RateLimit-Remaining`, `Retry-After` or HTTP rate limits without waiting. Bitbucket and CSV exports are not supported. See [Roadmap](#roadmap).
 
 ## Works councils and personal data
 
@@ -508,6 +670,7 @@ firmsafe was designed for repositories used by employees, including in organizat
 - **Identifiers are processed transiently.** Account names are replaced with keyed hashes from a random per-run secret so that people can be counted without being named. The hashes and the secret are discarded when the process exits.
 - **Small groups are protected.** Metrics appear only for modules with at least three distinct contributors and three large pull requests. The number of contributors is never published.
 - **The report is about code paths.** Do not use it to rank, evaluate or discipline individuals. People who already know a team can sometimes guess who worked on a module, so suppression is not a guarantee of anonymity.
+- **Diligence mode is explicit and aggregate-only.** It requires both `--mode diligence` and `--authorize-diligence-export`. It adds aggregate continuity counts only: no account names, no data about a single person and no ranking.
 
 The hashes make identifiers pseudonymous, not anonymous. Because nothing is stored, firmsafe persists no personal data, but a scan still processes personal data in memory while it runs. The organization running the scan is responsible for that processing. Ask your data protection officer or works council before running firmsafe on employee repositories. This section is engineering guidance, not legal advice.
 
@@ -529,7 +692,9 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `github-token` | `${{ github.token }}` | Token for the GitHub API. |
+| `gitlab-token` | `` | Token for the GitLab API when `provider` is `gitlab`. |
 | `repo` | `${{ github.repository }}` | Repository to scan, as `OWNER/REPO`. |
+| `provider` | `github` | Version control provider: `github` or `gitlab`. |
 | `policy` | `COGNITIVE.md` | Path to the policy file, relative to the workspace. |
 | `heuristic-tiers` | `false` | `true` to scan without a policy file when it is missing or invalid. The scan then uses what the repository declares, its file tree and folder keywords. |
 | `days` | `90` | Scan window in days, from 1 to 366. |
@@ -537,6 +702,14 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | `out-json` | `firmsafe-summary.json` | Path of the summary file, relative to the workspace. |
 | `out-md` | `firmsafe-report.md` | Path of the report, relative to the workspace. |
 | `fail-on-high-risk` | `false` | `true` to fail the job when a module is flagged `HIGH_REVIEW_COMPRESSION`. |
+| `checkpoint-file` | `` | Checkpoint file path for resuming a scan after exit code 4. |
+| `mode` | `` | Privacy mode: `internal` or `diligence`. |
+| `authorize-diligence-export` | `false` | `true` to authorize an aggregate diligence export with `mode: diligence`. |
+| `sbom` | `` | Path to an SBOM file for the yours lane. |
+| `push-receipt` | `false` | `true` to push the verified export to the configured ledger. |
+| `endpoint` | `` | Ledger endpoint URL for `push-receipt`. |
+| `ledger-endpoint` | `` | Ledger endpoint URL for `push-receipt` (alias of `endpoint`). |
+| `ledger-token` | `` | Ledger token for `push-receipt`; pass it from a repository secret. |
 
 - The report is appended to the job summary.
 - The verification runs as its own step, also when the scan step failed, so its result is visible in the log.
@@ -544,6 +717,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 - When the export fails verification, nothing is published, and the verification step fails the job. A scan that stops before it writes an export, for example with exit code 4, publishes nothing.
 - The action installs one package, PyYAML, with hash checking. The verification step needs no installed package.
 - Inputs are passed to the scan through environment variables, not typed into the shell, so an input cannot run commands.
+- Ledger sync stays off unless `push-receipt: true`, `ledger-token` (from `${{ secrets.FIRMSAFE_LEDGER_TOKEN }}`) and `ledger-endpoint` are all given. The token is never printed or uploaded.
 - Run the workflow on a schedule or by hand. It reads merged pull requests, so it does not need to run on every push.
 
 ## Limitations
@@ -556,8 +730,10 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 - **Only merged pull requests are analyzed.** Open and closed-unmerged pull requests are ignored.
 - **Buckets follow the policy.** A broad pattern listed before specific ones merges several areas into one module. With `--heuristic-tiers`, a broad `CODEOWNERS` pattern such as `src/` covers everything under it, so folder keywords inside it are not reported separately.
 - **Heuristic signals are a starting point.** The declared and file tree signals both need a complete file tree of at most 100,000 files. When GitHub truncates the tree listing of a very large repository, or the tree cannot be read, neither is used and only the folder keywords remain. Write a `COGNITIVE.md` for a reviewed policy.
-- **firmsafe does not read code.** It cannot judge whether a review was competent or whether comments were resolved.
-- **GitHub only in 0.1.0.** Other forges and CSV exports are not supported yet.
+- **firmsafe does not read code by default.** It cannot judge whether a review was competent or whether comments were resolved. The optional safe lane reads sanitized diff text only to check the control catalog with your configured model.
+- **Only GitHub and GitLab.** Other forges and CSV exports are not supported yet.
+- **The Action has not run on GitHub's servers.** Its definition is checked offline only. Every scan result published so far was made with the command-line tool.
+- **No benchmark with version 0.2.0.** No scan of a public repository has been run with this version. The risk thresholds are starting points to tune, not measured values.
 
 ## Troubleshooting
 
@@ -566,13 +742,15 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | A line that starts with `[FIRMSAFE-QUOTA]` | The pull requests in the window may need more requests than are left in the request budget or in the hourly quota. | Follow the advice in the line: raise `--max-api-requests`, shorten the window with `--days`, or run the scan when more of the hour's quota is left. |
 | Exit code 4, message about quota | The response headers of the scan's requests reported fewer than 50 API requests left in the current hour, or fewer than your `--max-api-requests` value. | Wait until GitHub counts again, or use a token with more quota. |
 | Exit code 4, message names the total time limit | One response did not fully arrive in time, in most cases within the 30 second limit. | Run the scan again later. The network to GitHub was slow for that one request. firmsafe never waits and retries on its own. |
-| Exit code 4, request limit reached | The repository has more merged pull requests than the limit allows. | Raise `--max-api-requests`, or shorten the window with `--days`. |
+| Exit code 4, request limit reached | The repository has more merged pull requests than the limit allows. | Raise `--max-api-requests`, shorten the window with `--days`, or use `--checkpoint-file PATH` to resume later. |
 | Exit code 4, HTTP 401 or 403 | The token is missing, expired or lacks access. | Check `GITHUB_TOKEN`. For a private repository the token must be able to read it. |
 | Exit code 4, HTTP 404 | The repository does not exist or the token cannot see it. | Check `--repo` and the token. |
-| Exit code 4, HTTP 429 | GitHub asked the scan to slow down. | Run the scan again later. firmsafe never waits and retries on its own. |
+| Exit code 4, HTTP 429 or a rate-limit header | GitHub or GitLab asked the scan to slow down, or `RateLimit-Remaining` is low. | Run the scan again later. firmsafe never waits and retries on its own. |
 | Exit code 3 | The policy is missing or invalid. | Run `firmsafe init-policy`, or pass `--heuristic-tiers` to scan without one. With that flag, a missing or invalid policy falls back to the built-in signals and a notice is printed. |
 | Exit code 3, message says the file already exists | `firmsafe init-policy` refuses to overwrite a `COGNITIVE.md`. | Edit the file you have, or pass `--force` to replace it. |
 | Exit code 3, message mentions `GITHUB_REPOSITORY` | No repository was given. | Pass `--repo OWNER/REPO`. GitHub Actions sets `GITHUB_REPOSITORY` for the action. |
+| Exit code 3, message mentions `--push-receipt` or `FIRMSAFE_LEDGER_TOKEN` | Receipt sync was requested without the required flag, token or endpoint. | Set `--push-receipt`, `--endpoint` (or `FIRMSAFE_LEDGER_URL`) and `FIRMSAFE_LEDGER_TOKEN`. |
+| Exit code 4, message mentions `Ledger API` | The ledger endpoint returned an error, redirected to another host, or was unreachable. | Check the endpoint and token, or run again later. Nothing is retried or sent to another host. |
 | Every module is suppressed | Too few contributors or too few large Tier 2 pull requests in the window. | Scan a longer window, for example `--days 180`, or check that the Tier 2 patterns match your directories. |
 | Exit code 2 | The export failed verification. This indicates a bug. | Report it, with the rule name from the failure line. |
 | Exit code 2, failure line names `RULE_FORBIDDEN_DIFF_OR_CODE` and a module path | A module path holds text the verifier treats as code, such as a semicolon or a brace that is not part of a route placeholder. | A folder may be named after code, for example `{}` or `{{name}}`. | List Tier 2 paths in a `COGNITIVE.md` that do not include that folder. A scan with `--heuristic-tiers` cannot leave such a folder out. |
@@ -591,9 +769,10 @@ The tests run offline. A fixture blocks network access for the whole suite.
 
 | Path | Contents |
 | --- | --- |
-| `src/firmsafe/` | The package: policy parsing, GitHub client, metrics, verifier, report and command line. |
+| `src/firmsafe/` | The package: policy parsing, GitHub and GitLab clients, VCS provider layer and diff parser, checkpoint/resume, metrics, verifier, report, sync and command line. |
 | `scripts/verify_export.py` | Standalone entry point for the verifier. |
-| `schemas/firmsafe-summary.schema.json` | JSON Schema for the summary file. |
+| `schemas/firmsafe-summary.schema.json` | JSON Schema for schema 0.1.0 exports. |
+| `schemas/firmsafe-summary-v0.2.schema.json` | JSON Schema for schema 0.2.0 exports. |
 | `tests/` | Offline test suite. |
 | `action.yml` | The composite GitHub Action. |
 | `requirements-action.txt` | Hash-pinned PyYAML used by the action. |
@@ -607,7 +786,6 @@ Planned for later versions:
 
 - Imports of engineering-intelligence CSV exports from LinearB, DX and Swarmia.
 - Enrichment with AI line-acceptance statistics from Git AI or Agent Trace.
-- GitLab support.
 
 ## License
 

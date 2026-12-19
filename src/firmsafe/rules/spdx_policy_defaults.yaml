@@ -1,0 +1,20 @@
+schema_version: "0.2.0"
+# Default license policy for the deterministic IP hygiene lane.
+# These IDs are checked against canonical SPDX identifiers after alias
+# normalization. A policy file may override either list.
+copyleft_deny:
+  - "AGPL-3.0-only"
+  - "AGPL-3.0-or-later"
+  - "GPL-3.0-only"
+  - "GPL-3.0-or-later"
+  - "GPL-2.0-only"
+  - "SSPL-1.0"
+copyleft_warn:
+  - "LGPL-3.0-only"
+  - "MPL-2.0"
+  - "BUSL-1.1"
+deal_consequence_tags:
+  COPYLEFT_DENY: "IP_CHAIN_OF_TITLE_CONTAMINATION"
+  COPYLEFT_WARN: "IP_COPYLEFT_OBLIGATION_REVIEW"
+  UNKNOWN_LICENSE: "IP_LICENSE_UNKNOWN"
+  EXPOSED_SOURCE_MAP_CONFIG: "SOURCE_MAP_SOURCE_DISCLOSURE"

@@ -46,6 +46,15 @@ from firmsafe.policy import (
     is_excluded,
 )
 from firmsafe.privacy import EphemeralPseudonymizer, is_bot_account
+from firmsafe.vcs.checkpoint import (
+    CheckpointState,
+    PendingPR,
+    delete_checkpoint,
+    load_checkpoint,
+    policy_fingerprint,
+    repo_fingerprint,
+    save_checkpoint,
+)
 
 DEFAULT_BASE_URL = "https://api.github.com"
 DEFAULT_MAX_API_REQUESTS = 800
@@ -67,7 +76,7 @@ READ_CHUNK_BYTES = 64 * 1024
 CODEOWNERS_LOCATIONS = ("CODEOWNERS", "docs/CODEOWNERS", ".github/CODEOWNERS")
 MAX_CODEOWNERS_BYTES = 256 * 1024
 PREFLIGHT_MIN_REMAINING = 50
-USER_AGENT = "firmsafe/0.1.0"
+USER_AGENT = "firmsafe/0.2.0"
 API_VERSION = "2022-11-28"
 
 # Requests one pull request can need: its files, its reviews, its inline review
@@ -148,6 +157,15 @@ class _ListedPullRequest:
     author_token: str
     labels: tuple[str, ...]
     in_metrics_window: bool
+
+
+@dataclass
+class _ListingProgress:
+    """Mutable progress of the listing, kept so a checkpoint can resume it."""
+
+    window: list[_ListedPullRequest]
+    skipped: int
+    page: int
 
 
 def _reset_time(reset: int) -> str:
@@ -522,6 +540,55 @@ class GitHubClient:
             raise ApiBudgetError("GitHub API returned unreadable JSON") from None
         return data, self._next_link(link)
 
+    def _send_json(self, method: str, path: str, payload: dict[str, Any]) -> Any:
+        """Send one JSON write request inside the same budget and host guards.
+
+        Used only by provider actions such as comments and commit statuses.
+        """
+        if method not in ("POST", "PATCH", "PUT"):
+            raise PolicyConfigError("unsupported write method")
+        self._check_budget()
+        url = f"{self.base_url}{path}"
+        self._check_url(url)
+        self.requests_used += 1
+        body = json.dumps(payload).encode("utf-8")
+        headers = self._headers()
+        headers["Content-Type"] = "application/json"
+        started = monotonic()
+        try:
+            request = urllib.request.Request(url, data=body, headers=headers, method=method)
+            response = self._opener.open(request, timeout=min(self.timeout_sec, self.total_timeout_sec))
+        except urllib.error.HTTPError as error:
+            error.close()
+            raise ApiBudgetError(f"GitHub API returned HTTP {error.code}") from None
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
+            if self._wait_ran_out(error, started):
+                raise ApiBudgetError(SLOW_RESPONSE_MESSAGE) from None
+            raise ApiBudgetError("GitHub API could not be reached") from None
+        try:
+            geturl = getattr(response, "geturl", None)
+            if callable(geturl):
+                landed = urllib.parse.urlsplit(str(geturl()))
+                if (landed.scheme, landed.netloc) != self._origin:
+                    raise ApiBudgetError("GitHub API redirected the request to another host")
+            try:
+                raw = self._read_body(response, started)
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+                raise ApiBudgetError("GitHub API could not be read") from None
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ApiBudgetError("GitHub API response was too large to read")
+        if not raw:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ApiBudgetError("GitHub API returned unreadable JSON") from None
+
     def _seconds_left(self, started: float) -> float:
         """Time left in the total time limit of a request started at ``started``."""
         return self.total_timeout_sec - (monotonic() - started)
@@ -713,6 +780,9 @@ class GitHubClient:
         policy: CognitivePolicy,
         now: datetime | None = None,
         warn: Callable[[str], None] | None = None,
+        *,
+        include_patches: bool = False,
+        checkpoint_file: str | os.PathLike[str] | None = None,
     ) -> ScanResult:
         """List merged pull requests and build scrubbed, pseudonymized records.
 
@@ -721,74 +791,241 @@ class GitHubClient:
         before any file, review, comment or commit is fetched. A scan that
         then looks too long for its limits is reported through ``warn``
         before that fetching starts.
+
+        With ``include_patches`` (the safe lane), file patches stay in memory
+        while the scan runs; otherwise every patch and file URL is removed as
+        soon as its response is parsed. With ``checkpoint_file``, an abort
+        with exit code 4 writes the scan position and pseudonymized partial
+        results to that file, and the next scan resumes from it. The file is
+        deleted when a scan completes and is never exported.
         """
         owner, name = split_repo_slug(repo)
-        moment = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
-        metrics_cutoff = moment - timedelta(days=policy.window_days)
-        contributor_days = max(policy.privacy.contributor_window_days, policy.window_days)
-        privacy_cutoff = moment - timedelta(days=contributor_days)
-        pseudonymizer = EphemeralPseudonymizer()
         bots = policy.exclusions.bot_authors
         exclusions = policy.exclusions.generated_and_lockfiles
+        requested_fingerprint = policy_fingerprint(policy)
 
-        policy = self.discover(owner, name, policy)
+        saved: CheckpointState | None = None
+        if checkpoint_file is not None:
+            saved = load_checkpoint(checkpoint_file)
+            if saved is not None:
+                if saved.provider != "github":
+                    raise PolicyConfigError("checkpoint file is invalid")
+                if saved.repo_fingerprint != repo_fingerprint(repo):
+                    raise PolicyConfigError("checkpoint does not match this repository")
+                if saved.requested_policy_fingerprint != requested_fingerprint:
+                    raise PolicyConfigError("checkpoint does not match this scan policy")
 
-        records: list[PullRequestRecord] = []
-        analyzed = 0
-        tier_two = 0
+        if saved is None:
+            moment = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
+            metrics_cutoff = moment - timedelta(days=policy.window_days)
+            contributor_days = max(policy.privacy.contributor_window_days, policy.window_days)
+            privacy_cutoff = moment - timedelta(days=contributor_days)
+            pseudonymizer = EphemeralPseudonymizer()
+            records: list[PullRequestRecord] = []
+            analyzed = 0
+            tier_two = 0
+            window: list[_ListedPullRequest] = []
+            skipped = 0
+            listing_page = 1
+            phase = "discover"
+        else:
+            moment = saved.scanned_at
+            metrics_cutoff = saved.metrics_cutoff
+            privacy_cutoff = saved.privacy_cutoff
+            pseudonymizer = EphemeralPseudonymizer(key=saved.key)
+            records = list(saved.records)
+            analyzed = saved.analyzed
+            # Recompute what the stored records determine instead of trusting
+            # the checkpoint count, even after validation.
+            tier_two = sum(
+                1 for record in records if record.merged_at >= metrics_cutoff
+            )
+            skipped = saved.skipped
+            listing_page = saved.listing_page
+            phase = saved.phase
+            window = []
+            if phase == "fetching":
+                policy = saved.effective_policy
+                window = [
+                    _ListedPullRequest(
+                        number=item.number,
+                        created_at=item.created_at,
+                        merged_at=item.merged_at,
+                        author_token=item.author_token,
+                        labels=item.labels,
+                        in_metrics_window=item.in_metrics_window,
+                    )
+                    for item in saved.pending
+                ]
+            elif phase == "listing":
+                policy = saved.effective_policy
+                window = [
+                    _ListedPullRequest(
+                        number=item.number,
+                        created_at=item.created_at,
+                        merged_at=item.merged_at,
+                        author_token=item.author_token,
+                        labels=item.labels,
+                        in_metrics_window=item.in_metrics_window,
+                    )
+                    for item in saved.pending
+                ]
+            else:
+                policy = policy
 
-        # Step 1a: list the window.
-        window, skipped = self._list_window(
-            owner, name, privacy_cutoff, metrics_cutoff, pseudonymizer, bots
+        compare_previous = bool(
+            policy.oversight is not None
+            and policy.oversight.enabled
+            and policy.oversight.compare_previous_window
         )
+        previous_cutoff = metrics_cutoff - timedelta(days=policy.window_days)
+        listing_cutoff = min(privacy_cutoff, previous_cutoff) if compare_previous else privacy_cutoff
+
+        def save_progress(
+            state_phase: str,
+            *,
+            pending_window: list[_ListedPullRequest],
+            page_number: int = 1,
+        ) -> None:
+            if checkpoint_file is None:
+                return
+            state = CheckpointState(
+                repo_fingerprint=repo_fingerprint(repo),
+                requested_policy_fingerprint=requested_fingerprint,
+                effective_policy=policy,
+                scanned_at=moment,
+                metrics_cutoff=metrics_cutoff,
+                privacy_cutoff=privacy_cutoff,
+                phase=state_phase,
+                listing_page=page_number,
+                pending=tuple(
+                    PendingPR(
+                        number=item.number,
+                        created_at=item.created_at,
+                        merged_at=item.merged_at,
+                        author_token=item.author_token,
+                        labels=item.labels,
+                        in_metrics_window=item.in_metrics_window,
+                    )
+                    for item in pending_window
+                ),
+                records=tuple(records),
+                analyzed=analyzed,
+                tier_two=tier_two,
+                skipped=skipped,
+                key=pseudonymizer.checkpoint_key(),
+            )
+            try:
+                save_checkpoint(checkpoint_file, state)
+            except OSError:
+                if warn is not None:
+                    try:
+                        warn("The checkpoint file could not be written.")
+                    except Exception:
+                        pass
+
+        if phase == "discover":
+            try:
+                policy = self.discover(owner, name, policy)
+            except ApiBudgetError:
+                save_progress("discover", pending_window=[], page_number=1)
+                raise
+            phase = "listing"
+            listing_page = 1
+
+        # Step 1a: list the window (resuming from the saved page when needed).
+        if phase == "listing":
+            progress = _ListingProgress(
+                window=list(window),
+                skipped=skipped,
+                page=listing_page,
+            )
+            try:
+                window, skipped = self._list_window(
+                    owner,
+                    name,
+                    listing_cutoff,
+                    metrics_cutoff,
+                    pseudonymizer,
+                    bots,
+                    start_page=listing_page,
+                    initial_window=tuple(window),
+                    initial_skipped=skipped,
+                    progress=progress,
+                )
+            except ApiBudgetError:
+                save_progress(
+                    "listing",
+                    pending_window=progress.window,
+                    page_number=progress.page,
+                )
+                raise
+            phase = "fetching"
 
         # Step 1b: say so when the scan looks too long for its limits.
-        warning = long_scan_warning(len(window), self.requests_used, self.max_api_requests, self.rate_limit)
-        if warning is not None and warn is not None:
-            try:
-                warn(warning)
-            except Exception:
-                # A warning that cannot be shown must not stop the scan.
-                pass
+        if saved is None or saved.phase != "fetching":
+            warning = long_scan_warning(len(window), self.requests_used, self.max_api_requests, self.rate_limit)
+            if warning is not None and warn is not None:
+                try:
+                    warn(warning)
+                except Exception:
+                    # A warning that cannot be shown must not stop the scan.
+                    pass
 
         # Step 1c: fetch the files of each pull request and, for a Tier-2 one,
         # its reviews, both kinds of comments and its commits.
-        for item in window:
-            files = self._fetch_files(owner, name, item.number)
-            kept = tuple(f for f in files if not is_excluded(f.filename, exclusions))
-            if not kept:
-                if item.in_metrics_window:
-                    skipped += 1
-                continue
-            modules = group_files_by_module(kept, policy)
-            if not modules:
-                # Fast skip: no Tier-2 file, so reviews, comments and commits are not fetched.
+        for index, item in enumerate(window):
+            try:
+                files = self._fetch_files(owner, name, item.number, include_patches=include_patches)
+                kept = tuple(f for f in files if not is_excluded(f.filename, exclusions))
+                if not kept:
+                    if item.in_metrics_window:
+                        skipped += 1
+                    continue
+                modules = group_files_by_module(kept, policy)
+                if not modules:
+                    # Fast skip: no Tier-2 file, so reviews, comments and commits are not fetched.
+                    if item.in_metrics_window:
+                        analyzed += 1
+                    continue
+
+                reviews = self._fetch_reviews(owner, name, item.number, pseudonymizer, bots)
+                comments = self._fetch_comments(owner, name, item.number, pseudonymizer, bots)
+                conversation = self._fetch_conversation_comments(
+                    owner, name, item.number, pseudonymizer, bots
+                )
+                needs_metrics = item.in_metrics_window or (
+                    compare_previous and item.merged_at >= previous_cutoff
+                )
+                commits = self._fetch_commits(owner, name, item.number) if needs_metrics else ()
+                records.append(
+                    PullRequestRecord(
+                        created_at=item.created_at,
+                        merged_at=item.merged_at,
+                        author_token=item.author_token,
+                        is_bot_author=False,
+                        labels=item.labels,
+                        files=kept,
+                        reviews=reviews,
+                        inline_comments=comments,
+                        commits=commits,
+                        conversation_comments=conversation,
+                    )
+                )
                 if item.in_metrics_window:
                     analyzed += 1
-                continue
+                    tier_two += 1
+            except ApiBudgetError:
+                if checkpoint_file is not None:
+                    save_progress(
+                        "fetching",
+                        pending_window=window[index:],
+                        page_number=1,
+                    )
+                raise
 
-            reviews = self._fetch_reviews(owner, name, item.number, pseudonymizer, bots)
-            comments = self._fetch_comments(owner, name, item.number, pseudonymizer, bots)
-            conversation = self._fetch_conversation_comments(owner, name, item.number, pseudonymizer, bots)
-            commits = self._fetch_commits(owner, name, item.number) if item.in_metrics_window else ()
-            records.append(
-                PullRequestRecord(
-                    created_at=item.created_at,
-                    merged_at=item.merged_at,
-                    author_token=item.author_token,
-                    is_bot_author=False,
-                    labels=item.labels,
-                    files=kept,
-                    reviews=reviews,
-                    inline_comments=comments,
-                    commits=commits,
-                    conversation_comments=conversation,
-                )
-            )
-            if item.in_metrics_window:
-                analyzed += 1
-                tier_two += 1
-
+        if checkpoint_file is not None:
+            delete_checkpoint(checkpoint_file)
         return ScanResult(
             records=tuple(records),
             total_merged_prs_analyzed=analyzed,
@@ -809,6 +1046,11 @@ class GitHubClient:
         metrics_cutoff: datetime,
         pseudonymizer: EphemeralPseudonymizer,
         bots: tuple[str, ...],
+        *,
+        start_page: int = 1,
+        initial_window: tuple[_ListedPullRequest, ...] = (),
+        initial_skipped: int = 0,
+        progress: _ListingProgress | None = None,
     ) -> tuple[tuple[_ListedPullRequest, ...], int]:
         """List the merged pull requests of the contributor window.
 
@@ -821,11 +1063,18 @@ class GitHubClient:
         and the number of those in the scan window that were skipped because
         a bot wrote them or because GitHub names no account for them.
         """
-        window: list[_ListedPullRequest] = []
-        skipped = 0
+        window: list[_ListedPullRequest] = list(initial_window)
+        skipped = initial_skipped
         url: str | None = (
             f"{self.base_url}{self._endpoint(owner, repo)}" f"&state=closed&sort=updated&direction=desc"
         )
+        page_number = start_page
+        if start_page > 1:
+            url = f"{url}&page={start_page}"
+        if progress is not None:
+            progress.window = window
+            progress.skipped = skipped
+            progress.page = page_number
         while url:
             page, url = self._get_page(url)
             if not isinstance(page, list):
@@ -857,6 +1106,11 @@ class GitHubClient:
                         in_metrics_window=in_metrics_window,
                     )
                 )
+            page_number += 1
+            if progress is not None:
+                progress.window = window
+                progress.skipped = skipped
+                progress.page = page_number
             # Every listing page carries the quota numbers of the endpoints in
             # use, so a scan that cannot fit stops before any files are fetched.
             self.check_rate_limit()
@@ -864,14 +1118,20 @@ class GitHubClient:
 
     # --- Sub-resources -------------------------------------------------------
 
-    def _fetch_files(self, owner: str, repo: str, number: int) -> tuple[FileStat, ...]:
+    def _fetch_files(
+        self, owner: str, repo: str, number: int, *, include_patches: bool = False
+    ) -> tuple[FileStat, ...]:
         files: list[FileStat] = []
         for page in self._pages(self.base_url + self._endpoint(owner, repo, number, "files")):
             for item in page:
                 if not isinstance(item, dict):
                     raise ApiBudgetError("GitHub API returned an unreadable file")
                 # Immediate scrub, before anything else looks at the record.
+                # With the safe lane on, the patch stays in memory; every file
+                # URL is still removed at once.
                 for key in SCRUBBED_FILE_KEYS:
+                    if key == "patch" and include_patches:
+                        continue
                     item.pop(key, None)
                 filename = item.get("filename")
                 if not isinstance(filename, str) or not filename:

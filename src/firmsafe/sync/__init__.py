@@ -1,0 +1,1 @@
+"""Opt-in receipt synchronization."""

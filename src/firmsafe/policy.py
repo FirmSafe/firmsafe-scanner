@@ -21,20 +21,75 @@ from firmsafe.models import (
     BASIS_FILE_TREE,
     BASIS_KEYWORD,
     BASIS_BRANCH_RULE,
+    DEFAULT_LANES,
+    MAX_CONTEXT_NOTES_CHARS,
     CognitivePolicy,
     ExclusionsConfig,
     FileStat,
+    OrgProfile,
+    OversightConfig,
     PolicyConfigError,
     PrivacyConfig,
+    SafeComplianceConfig,
     ThresholdsConfig,
     TierRule,
+    YoursIPHygieneConfig,
     higher_confidence_basis,
 )
+from firmsafe.rules import load_spdx_policy_defaults
 
 SPEC_VERSION = "0.1"
+POLICY_SCHEMA_VERSION = "0.2.0"
 ROOT_MODULE = "_root"
 DEFAULT_WINDOW_DAYS = 90
 MAX_POLICY_BYTES = 256 * 1024
+MAX_YAML_DEPTH = 64
+
+V2_ROOT_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "mode",
+        "policy_owner",
+        "org_profile",
+        "tier_2_paths",
+        "exclusions",
+        "oversight",
+        "yours_ip_hygiene",
+        "safe_compliance",
+        "lanes",
+    }
+)
+V2_ORG_PROFILE_KEYS: frozenset[str] = frozenset(
+    {"region", "sector", "data_classes", "frameworks"}
+)
+V2_EXCLUSIONS_KEYS: frozenset[str] = frozenset({"bot_authors", "generated_and_lockfiles"})
+V2_OVERSIGHT_KEYS: frozenset[str] = frozenset(
+    {
+        "enabled",
+        "window_days",
+        "compare_previous_window",
+        "large_pr_min_net_loc",
+        "fast_approval_max_min",
+        "min_contributors_k",
+        "min_large_prs_n",
+        "contributor_window_days",
+    }
+)
+V2_YOURS_KEYS: frozenset[str] = frozenset(
+    {"enabled", "copyleft_deny", "copyleft_warn", "check_source_maps"}
+)
+V2_SAFE_KEYS: frozenset[str] = frozenset(
+    {
+        "enabled",
+        "trigger_scope",
+        "max_llm_files_per_pr",
+        "max_diff_chars_per_file",
+        "post_inline_comments",
+        "block_on_severity",
+        "comment_language",
+    }
+)
+SAFE_LANES: frozenset[str] = frozenset({"oversight", "yours", "safe"})
 
 DEFAULT_HEURISTIC_TIER2_PATTERNS: tuple[str, ...] = (
     "**/*auth*/**",
@@ -726,16 +781,22 @@ def discovered_policy(
 
 
 class _NoAliasSafeLoader(yaml.SafeLoader):
-    """PyYAML safe loader that refuses aliases, so anchors cannot expand a small file."""
+    """PyYAML safe loader that refuses aliases and limits nesting depth."""
 
     def compose_node(self, parent: Any, index: Any) -> Any:  # type: ignore[override]
         if self.check_event(yaml.events.AliasEvent):
             raise PolicyConfigError("YAML anchors and aliases are not allowed in COGNITIVE.md")
-        return super().compose_node(parent, index)
+        depth = getattr(self, "_yaml_depth", 0) + 1
+        if depth > MAX_YAML_DEPTH:
+            raise PolicyConfigError("COGNITIVE.md YAML nesting is too deep")
+        self._yaml_depth = depth
+        try:
+            return super().compose_node(parent, index)
+        finally:
+            self._yaml_depth = depth - 1
 
 
-def extract_front_matter(text: str) -> str:
-    """Return the YAML block between the opening and closing '---' lines."""
+def _front_matter_bounds(text: str) -> tuple[list[str], int]:
     text = text.lstrip("\ufeff")
     lines = text.splitlines()
     while lines and not lines[0].strip():
@@ -749,7 +810,23 @@ def extract_front_matter(text: str) -> str:
             break
     if end is None:
         raise PolicyConfigError("COGNITIVE.md YAML block is not closed with '---'")
+    return lines, end
+
+
+def extract_front_matter(text: str) -> str:
+    """Return the YAML block between the opening and closing '---' lines."""
+    lines, end = _front_matter_bounds(text)
     return "\n".join(lines[1:end])
+
+
+def extract_policy_notes(text: str) -> str:
+    """Return the bounded free-text body of a policy document."""
+    try:
+        lines, end = _front_matter_bounds(text)
+    except PolicyConfigError:
+        return ""
+    body = "\n".join(lines[end + 1 :]).strip()
+    return body[:MAX_CONTEXT_NOTES_CHARS]
 
 
 def _mapping(value: Any, name: str) -> dict[str, Any]:
@@ -793,6 +870,27 @@ def _string_list(value: Any, name: str, default: tuple[str, ...]) -> tuple[str, 
     return tuple(_string(item, f"{name} item") for item in value)
 
 
+def _boolean(value: Any, name: str, default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise PolicyConfigError(f"{name} must be true or false")
+    return value
+
+
+def _reject_unknown_keys(mapping: dict[str, Any], allowed: frozenset[str], name: str) -> None:
+    for key in mapping:
+        if key not in allowed:
+            raise PolicyConfigError(f"{name} contains an unsupported key")
+
+
+def _positive_integer(value: Any, name: str, default: int) -> int:
+    number = _integer(value, name, default)
+    if number < 1:
+        raise PolicyConfigError(f"{name} must be at least 1")
+    return number
+
+
 def heuristic_policy(window_days: int = DEFAULT_WINDOW_DAYS) -> CognitivePolicy:
     """Built-in policy used by ``--heuristic-tiers`` when no COGNITIVE.md is loaded."""
     return CognitivePolicy(
@@ -810,9 +908,181 @@ def heuristic_policy(window_days: int = DEFAULT_WINDOW_DAYS) -> CognitivePolicy:
     )
 
 
-def policy_from_mapping(data: Any) -> CognitivePolicy:
+def _parse_v2_org_profile(value: Any) -> OrgProfile:
+    raw = _mapping(value, "org_profile")
+    _reject_unknown_keys(raw, V2_ORG_PROFILE_KEYS, "org_profile")
+    return OrgProfile(
+        region=_string(raw.get("region"), "org_profile.region") if raw.get("region") is not None else "GLOBAL",
+        sector=_string(raw.get("sector"), "org_profile.sector") if raw.get("sector") is not None else "other",
+        data_classes=_string_list(raw.get("data_classes"), "org_profile.data_classes", ()),
+        frameworks=_string_list(raw.get("frameworks"), "org_profile.frameworks", ()),
+    )
+
+
+def _parse_v2_oversight(value: Any) -> OversightConfig:
+    raw = _mapping(value, "oversight")
+    _reject_unknown_keys(raw, V2_OVERSIGHT_KEYS, "oversight")
+    return OversightConfig(
+        enabled=_boolean(raw.get("enabled"), "oversight.enabled", True),
+        window_days=_integer(raw.get("window_days"), "oversight.window_days", DEFAULT_WINDOW_DAYS),
+        compare_previous_window=_boolean(
+            raw.get("compare_previous_window"), "oversight.compare_previous_window", False
+        ),
+        large_pr_min_net_loc=_integer(
+            raw.get("large_pr_min_net_loc"), "oversight.large_pr_min_net_loc", 200
+        ),
+        fast_approval_max_min=_number(
+            raw.get("fast_approval_max_min"), "oversight.fast_approval_max_min", 3.0
+        ),
+        min_contributors_k=_integer(
+            raw.get("min_contributors_k"), "oversight.min_contributors_k", 3
+        ),
+        min_large_prs_n=_integer(raw.get("min_large_prs_n"), "oversight.min_large_prs_n", 3),
+        contributor_window_days=_integer(
+            raw.get("contributor_window_days"), "oversight.contributor_window_days", 180
+        ),
+    )
+
+
+def _parse_v2_yours(value: Any) -> YoursIPHygieneConfig:
+    defaults = load_spdx_policy_defaults()
+    raw = _mapping(value, "yours_ip_hygiene")
+    _reject_unknown_keys(raw, V2_YOURS_KEYS, "yours_ip_hygiene")
+    return YoursIPHygieneConfig(
+        enabled=_boolean(raw.get("enabled"), "yours_ip_hygiene.enabled", True),
+        copyleft_deny=_string_list(
+            raw.get("copyleft_deny"), "yours_ip_hygiene.copyleft_deny", defaults["copyleft_deny"]
+        ),
+        copyleft_warn=_string_list(
+            raw.get("copyleft_warn"), "yours_ip_hygiene.copyleft_warn", defaults["copyleft_warn"]
+        ),
+        check_source_maps=_boolean(
+            raw.get("check_source_maps"), "yours_ip_hygiene.check_source_maps", True
+        ),
+    )
+
+
+def _parse_v2_safe(value: Any) -> SafeComplianceConfig:
+    raw = _mapping(value, "safe_compliance")
+    _reject_unknown_keys(raw, V2_SAFE_KEYS, "safe_compliance")
+    return SafeComplianceConfig(
+        enabled=_boolean(raw.get("enabled"), "safe_compliance.enabled", False),
+        trigger_scope=(
+            _string(raw.get("trigger_scope"), "safe_compliance.trigger_scope")
+            if raw.get("trigger_scope") is not None
+            else "tier_2_and_signals"
+        ),
+        max_llm_files_per_pr=_positive_integer(
+            raw.get("max_llm_files_per_pr"), "safe_compliance.max_llm_files_per_pr", 25
+        ),
+        max_diff_chars_per_file=_positive_integer(
+            raw.get("max_diff_chars_per_file"), "safe_compliance.max_diff_chars_per_file", 12000
+        ),
+        post_inline_comments=_boolean(
+            raw.get("post_inline_comments"), "safe_compliance.post_inline_comments", False
+        ),
+        block_on_severity=(
+            _string(raw.get("block_on_severity"), "safe_compliance.block_on_severity")
+            if raw.get("block_on_severity") is not None
+            else "none"
+        ),
+        comment_language=(
+            _string(raw.get("comment_language"), "safe_compliance.comment_language")
+            if raw.get("comment_language") is not None
+            else "en"
+        ),
+    )
+
+
+def _policy_from_v2_mapping(root: dict[str, Any], notes: str = "") -> CognitivePolicy:
+    _reject_unknown_keys(root, V2_ROOT_KEYS, "COGNITIVE.md")
+    schema_version = _string(root.get("schema_version"), "schema_version")
+    if schema_version != POLICY_SCHEMA_VERSION:
+        raise PolicyConfigError(f'schema_version must be the string "{POLICY_SCHEMA_VERSION}"')
+    mode = (
+        _string(root.get("mode"), "mode") if root.get("mode") is not None else "internal"
+    )
+    owner = (
+        _string(root.get("policy_owner"), "policy_owner")
+        if root.get("policy_owner") is not None
+        else "unspecified"
+    )
+    paths = _string_list(root.get("tier_2_paths"), "tier_2_paths", ())
+    if not paths:
+        raise PolicyConfigError("tier_2_paths is required and must not be empty")
+    exclusions_raw = root.get("exclusions")
+    if exclusions_raw is None:
+        exclusions = ExclusionsConfig(
+            bot_authors=(), generated_and_lockfiles=DEFAULT_GENERATED_AND_LOCKFILES
+        )
+    elif isinstance(exclusions_raw, list):
+        exclusions = ExclusionsConfig(
+            bot_authors=(),
+            generated_and_lockfiles=_string_list(
+                exclusions_raw, "exclusions", DEFAULT_GENERATED_AND_LOCKFILES
+            ),
+        )
+    else:
+        mapping = _mapping(exclusions_raw, "exclusions")
+        _reject_unknown_keys(mapping, V2_EXCLUSIONS_KEYS, "exclusions")
+        exclusions = ExclusionsConfig(
+            bot_authors=_string_list(
+                mapping.get("bot_authors"), "exclusions.bot_authors", ()
+            ),
+            generated_and_lockfiles=_string_list(
+                mapping.get("generated_and_lockfiles"),
+                "exclusions.generated_and_lockfiles",
+                DEFAULT_GENERATED_AND_LOCKFILES,
+            ),
+        )
+    oversight = _parse_v2_oversight(root.get("oversight"))
+    lanes_raw = root.get("lanes")
+    if lanes_raw is None:
+        lanes = DEFAULT_LANES
+    else:
+        lanes = _string_list(lanes_raw, "lanes", DEFAULT_LANES)
+        for lane in lanes:
+            if lane not in SAFE_LANES:
+                raise PolicyConfigError("lanes contains an unsupported lane")
+    return CognitivePolicy(
+        spec_version=POLICY_SCHEMA_VERSION,
+        policy_owner=owner,
+        window_days=oversight.window_days,
+        policy_mode="explicit",
+        privacy=PrivacyConfig(
+            min_distinct_contributors_k=oversight.min_contributors_k,
+            min_large_prs_n=oversight.min_large_prs_n,
+            contributor_window_days=oversight.contributor_window_days,
+        ),
+        thresholds=ThresholdsConfig(
+            large_pr_net_loc=oversight.large_pr_min_net_loc,
+            fast_approval_minutes=oversight.fast_approval_max_min,
+        ),
+        tier_2_rules=tuple(make_tier_rule(path) for path in paths),
+        exclusions=exclusions,
+        schema_version=schema_version,
+        mode=mode,
+        org_profile=_parse_v2_org_profile(root.get("org_profile")),
+        oversight=oversight,
+        yours_ip_hygiene=_parse_v2_yours(root.get("yours_ip_hygiene")),
+        safe_compliance=_parse_v2_safe(root.get("safe_compliance")),
+        lanes=lanes,
+        context_notes=notes[:MAX_CONTEXT_NOTES_CHARS],
+    )
+
+
+def policy_from_mapping(data: Any, notes: str = "") -> CognitivePolicy:
     """Validate an already-parsed COGNITIVE.md mapping into a CognitivePolicy."""
     root = _mapping(data, "COGNITIVE.md")
+    if root.get("schema_version") == POLICY_SCHEMA_VERSION:
+        try:
+            return _policy_from_v2_mapping(root, notes)
+        except PolicyConfigError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise PolicyConfigError(str(exc)) from None
+    if root.get("schema_version") not in (None, "0.1.0", "0.1"):
+        raise PolicyConfigError(f'schema_version must be "0.1.0" or "{POLICY_SCHEMA_VERSION}"')
     try:
         privacy_raw = _mapping(root.get("privacy"), "privacy")
         thresholds_raw = _mapping(root.get("thresholds"), "thresholds")
@@ -884,20 +1154,23 @@ def parse_policy_text(text: str) -> CognitivePolicy:
         data = yaml.load(block, Loader=_NoAliasSafeLoader)
     except PolicyConfigError:
         raise
+    except RecursionError:
+        raise PolicyConfigError("COGNITIVE.md YAML nesting is too deep") from None
     except yaml.YAMLError as exc:
         # PyYAML error text quotes policy content; the policy is not secret,
         # but the line/column is enough to fix the file.
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
         raise PolicyConfigError(f"COGNITIVE.md YAML is invalid{where}") from None
-    return policy_from_mapping(data)
+    return policy_from_mapping(data, notes=extract_policy_notes(text))
 
 
 def load_policy(path: str | Path) -> CognitivePolicy:
     """Load and validate a COGNITIVE.md file. Raise PolicyConfigError on any problem."""
     target = Path(path)
     try:
-        raw = target.read_bytes()
+        with target.open("rb") as handle:
+            raw = handle.read(MAX_POLICY_BYTES + 1)
     except OSError as exc:
         raise PolicyConfigError(f"cannot read policy file: {exc.strerror or exc}") from None
     if len(raw) > MAX_POLICY_BYTES:
@@ -926,6 +1199,7 @@ __all__ = [
     "declared_rules_from_codeowners",
     "discovered_policy",
     "extract_front_matter",
+    "extract_policy_notes",
     "group_files_by_module",
     "group_files_with_basis",
     "heuristic_policy",
@@ -939,4 +1213,5 @@ __all__ = [
     "normalize_posix_path",
     "parse_policy_text",
     "policy_from_mapping",
+    "POLICY_SCHEMA_VERSION",
 ]

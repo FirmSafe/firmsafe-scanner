@@ -1,0 +1,632 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FirmSafeSummaryExportV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "scanner_version",
+    "vcs_provider",
+    "run_type",
+    "mode",
+    "policy_mode",
+    "policy_sha256",
+    "frameworks_active",
+    "privacy_policy",
+    "lanes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.2.0"
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "scanner_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "vcs_provider": {
+      "enum": [
+        "github",
+        "gitlab"
+      ]
+    },
+    "run_type": {
+      "enum": [
+        "scan",
+        "pr_check",
+        "local_diff"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "internal",
+        "diligence"
+      ]
+    },
+    "policy_mode": {
+      "enum": [
+        "cognitive_md",
+        "heuristic"
+      ]
+    },
+    "policy_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "frameworks_active": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "ISO_27001_2022",
+          "SOC_2",
+          "GDPR",
+          "DORA",
+          "EU_AI_ACT"
+        ]
+      }
+    },
+    "privacy_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_code_persisted",
+        "llm_egress_target",
+        "min_contributors_k",
+        "min_large_prs_n",
+        "contributor_window_days"
+      ],
+      "properties": {
+        "source_code_persisted": {
+          "const": false
+        },
+        "llm_egress_target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "min_contributors_k": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "min_large_prs_n": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "contributor_window_days": {
+          "type": "integer",
+          "minimum": 90
+        }
+      }
+    },
+    "lanes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "safe_compliance",
+        "yours_ip_hygiene",
+        "oversight"
+      ],
+      "properties": {
+        "safe_compliance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "files_triaged",
+            "files_evaluated_by_llm",
+            "llm_calls_made",
+            "finding_counts",
+            "findings"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "COMPLETED",
+                "NO_CONTROL_SIGNALS",
+                "DISABLED",
+                "NO_PROVIDER",
+                "FAILED"
+              ]
+            },
+            "files_triaged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files_evaluated_by_llm": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "llm_calls_made": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "finding_counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "CRITICAL",
+                "HIGH",
+                "MEDIUM",
+                "LOW"
+              ],
+              "properties": {
+                "CRITICAL": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "HIGH": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "MEDIUM": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "LOW": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "finding_id",
+                  "control_id",
+                  "signal_category",
+                  "severity",
+                  "confidence",
+                  "module_path",
+                  "file_path",
+                  "line_number",
+                  "framework_clauses",
+                  "deal_consequence_tag"
+                ],
+                "properties": {
+                  "finding_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "control_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "signal_category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "severity": {
+                    "enum": [
+                      "CRITICAL",
+                      "HIGH",
+                      "MEDIUM",
+                      "LOW"
+                    ]
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0
+                  },
+                  "module_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+                  },
+                  "file_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+                  },
+                  "line_number": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "framework_clauses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "deal_consequence_tag": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "yours_ip_hygiene": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "manifests_scanned",
+            "sbom_used",
+            "finding_counts",
+            "findings"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "COMPLETED",
+                "DISABLED"
+              ]
+            },
+            "manifests_scanned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sbom_used": {
+              "type": "boolean"
+            },
+            "finding_counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "COPYLEFT_DENY",
+                "COPYLEFT_WARN",
+                "UNKNOWN_LICENSE",
+                "SOURCE_MAP"
+              ],
+              "properties": {
+                "COPYLEFT_DENY": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "COPYLEFT_WARN": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "UNKNOWN_LICENSE": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "SOURCE_MAP": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "rule_id",
+                  "severity",
+                  "manifest_path",
+                  "package_name",
+                  "package_version",
+                  "spdx_id",
+                  "deal_consequence_tag"
+                ],
+                "properties": {
+                  "rule_id": {
+                    "enum": [
+                      "COPYLEFT_DENY",
+                      "COPYLEFT_WARN",
+                      "UNKNOWN_LICENSE",
+                      "EXPOSED_SOURCE_MAP_CONFIG"
+                    ]
+                  },
+                  "severity": {
+                    "enum": [
+                      "CRITICAL",
+                      "HIGH",
+                      "MEDIUM",
+                      "LOW"
+                    ]
+                  },
+                  "manifest_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+                  },
+                  "package_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "package_version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "spdx_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "deal_consequence_tag": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "oversight": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "window_days",
+            "repo_overview",
+            "tier_2_modules",
+            "diligence_continuity"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "COMPLETED",
+                "DISABLED"
+              ]
+            },
+            "window_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366
+            },
+            "repo_overview": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "total_merged_prs_analyzed",
+                "bots_and_excluded_prs_skipped",
+                "tier_2_merged_prs",
+                "tier_2_pr_share_pct"
+              ],
+              "properties": {
+                "total_merged_prs_analyzed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bots_and_excluded_prs_skipped": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "tier_2_merged_prs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "tier_2_pr_share_pct": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 100.0
+                }
+              }
+            },
+            "tier_2_modules": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "module_path",
+                      "status",
+                      "basis"
+                    ],
+                    "properties": {
+                      "module_path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+                      },
+                      "status": {
+                        "enum": [
+                          "SUPPRESSED_K_ANONYMITY",
+                          "SUPPRESSED_LOW_SAMPLE"
+                        ]
+                      },
+                      "basis": {
+                        "enum": [
+                          "COGNITIVE_MD",
+                          "CODEOWNERS",
+                          "BRANCH_RULE",
+                          "FILE_TREE",
+                          "KEYWORD"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "module_path",
+                      "status",
+                      "basis",
+                      "large_tier2_pr_count",
+                      "folded_duplicate_pr_count",
+                      "zero_comment_approval_rate",
+                      "fast_uncommented_approval_rate",
+                      "median_last_push_to_approval_min",
+                      "post_first_review_commit_ratio",
+                      "risk_flag"
+                    ],
+                    "properties": {
+                      "module_path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*[*?\\r\\n]).+$"
+                      },
+                      "status": {
+                        "const": "REPORTED"
+                      },
+                      "basis": {
+                        "enum": [
+                          "COGNITIVE_MD",
+                          "CODEOWNERS",
+                          "BRANCH_RULE",
+                          "FILE_TREE",
+                          "KEYWORD"
+                        ]
+                      },
+                      "large_tier2_pr_count": {
+                        "type": "integer",
+                        "minimum": 3
+                      },
+                      "folded_duplicate_pr_count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "zero_comment_approval_rate": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0
+                      },
+                      "fast_uncommented_approval_rate": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0
+                      },
+                      "median_last_push_to_approval_min": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0.0
+                      },
+                      "post_first_review_commit_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0
+                      },
+                      "risk_flag": {
+                        "enum": [
+                          "HIGH_REVIEW_COMPRESSION",
+                          "MODERATE_REVIEW_COMPRESSION",
+                          "HEALTHY_OVERSIGHT"
+                        ]
+                      },
+                      "drift_delta": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "required": [
+                          "zero_comment_approval_rate_delta",
+                          "direction"
+                        ],
+                        "properties": {
+                          "zero_comment_approval_rate_delta": {
+                            "type": "number",
+                            "minimum": -1.0,
+                            "maximum": 1.0
+                          },
+                          "median_approval_min_delta": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "direction": {
+                            "enum": [
+                              "IMPROVING",
+                              "STABLE",
+                              "DEGRADING"
+                            ]
+                          }
+                        }
+                      },
+                      "concentration_risk": {
+                        "enum": [
+                          "HEALTHY",
+                          "MODERATE_CONCENTRATION"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "diligence_continuity": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "single_maintainer_module_count",
+                    "unowned_tier2_module_count",
+                    "modules_by_concentration_bucket"
+                  ],
+                  "properties": {
+                    "single_maintainer_module_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unowned_tier2_module_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "modules_by_concentration_bucket": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "under_50_pct",
+                        "50_to_79_pct",
+                        "80_pct_or_more"
+                      ],
+                      "properties": {
+                        "under_50_pct": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "50_to_79_pct": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "80_pct_or_more": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

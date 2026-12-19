@@ -1,0 +1,6 @@
+diff --git a/docs/readme.md b/docs/readme.md
+--- a/docs/readme.md
++++ b/docs/readme.md
+@@ -1 +1,2 @@
+ # Documentation
++Small wording fix.

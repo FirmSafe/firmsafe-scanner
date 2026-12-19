@@ -1,0 +1,198 @@
+{
+  "base_url": "https://api.example.test",
+  "responses": [
+    {
+      "path": "/repos/acme/shop",
+      "body": {
+        "default_branch": "main",
+        "owner": {
+          "login": "acme-owner"
+        }
+      }
+    },
+    {
+      "path": "/repos/acme/shop/git/trees/main",
+      "query": "recursive=1",
+      "body": {
+        "sha": "0000000000000000000000000000000000000000",
+        "truncated": false,
+        "tree": [
+          {
+            "path": "CODEOWNERS",
+            "type": "blob"
+          },
+          {
+            "path": "services/billing/charge.py",
+            "type": "blob"
+          },
+          {
+            "path": "docs/readme.md",
+            "type": "blob"
+          },
+          {
+            "path": "services/billing",
+            "type": "tree"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/repos/acme/shop/contents/CODEOWNERS",
+      "body": {
+        "type": "file",
+        "encoding": "base64",
+        "size": 32,
+        "content": "c2VydmljZXMvYmlsbGluZy8gQGJpbGxpbmctdGVhbQo="
+      }
+    },
+    {
+      "path": "/repos/acme/shop/pulls",
+      "body": [
+        {
+          "number": 8,
+          "user": {
+            "login": "alice",
+            "type": "User"
+          },
+          "created_at": "2026-09-20T08:00:00Z",
+          "merged_at": null,
+          "updated_at": "2026-09-21T08:00:00Z",
+          "labels": []
+        },
+        {
+          "number": 7,
+          "user": {
+            "login": "Alice",
+            "type": "User"
+          },
+          "created_at": "2026-09-25T08:00:00Z",
+          "merged_at": "2026-09-26T12:00:00Z",
+          "updated_at": "2026-09-26T12:30:00Z",
+          "labels": [
+            {
+              "name": "bug"
+            },
+            {
+              "name": "paired"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/repos/acme/shop/pulls/7",
+      "body": {
+        "number": 7,
+        "user": {
+          "login": "Alice",
+          "type": "User"
+        },
+        "created_at": "2026-09-25T08:00:00Z",
+        "merged_at": "2026-09-26T12:00:00Z",
+        "updated_at": "2026-09-26T12:30:00Z",
+        "labels": [
+          {
+            "name": "bug"
+          },
+          {
+            "name": "paired"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/repos/acme/shop/pulls/7/files",
+      "body": [
+        {
+          "filename": "services/billing/charge.py",
+          "status": "modified",
+          "additions": 12,
+          "deletions": 3,
+          "patch": "@@ -1,3 +1,12 @@\n+SECRET_PROVIDER_DIFF_MARKER\n",
+          "raw_url": "https://example.invalid/RAW_SECRET",
+          "blob_url": "https://example.invalid/BLOB_SECRET",
+          "contents_url": "https://example.invalid/CONTENTS_SECRET"
+        }
+      ]
+    },
+    {
+      "path": "/repos/acme/shop/pulls/7/reviews",
+      "body": [
+        {
+          "user": {
+            "login": "Bob",
+            "type": "User"
+          },
+          "state": "APPROVED",
+          "submitted_at": "2026-09-26T11:00:00Z",
+          "body": "Please add a test for the retry path."
+        }
+      ]
+    },
+    {
+      "path": "/repos/acme/shop/pulls/7/comments",
+      "body": [
+        {
+          "user": {
+            "login": "carol",
+            "type": "User"
+          },
+          "created_at": "2026-09-26T10:00:00Z",
+          "body": "Is this safe for partial refunds?"
+        }
+      ]
+    },
+    {
+      "path": "/repos/acme/shop/issues/7/comments",
+      "body": [
+        {
+          "user": {
+            "login": "dave",
+            "type": "User"
+          },
+          "created_at": "2026-09-26T10:30:00Z",
+          "body": "Looks fine after the fix."
+        }
+      ]
+    },
+    {
+      "path": "/repos/acme/shop/pulls/7/commits",
+      "body": [
+        {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "parents": [
+            {
+              "sha": "0000000000000000000000000000000000000000"
+            }
+          ],
+          "commit": {
+            "message": "Fix billing retry\n\nCo-Authored-By: Dana <dana@example.com>",
+            "author": {
+              "date": "2026-09-25T09:00:00Z"
+            },
+            "committer": {
+              "date": "2026-09-25T09:00:00Z"
+            }
+          }
+        },
+        {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "parents": [
+            {
+              "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "commit": {
+            "message": "Address review comment",
+            "author": {
+              "date": "2026-09-26T11:30:00Z"
+            },
+            "committer": {
+              "date": "2026-09-26T11:30:00Z"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

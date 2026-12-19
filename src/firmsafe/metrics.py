@@ -278,6 +278,8 @@ def compute_module_reports(
     policy: CognitivePolicy,
     metrics_cutoff: datetime,
     privacy_cutoff: datetime,
+    *,
+    metrics_end: datetime | None = None,
 ) -> list[ModuleReport]:
     """Build one ModuleReport per Tier-2 module (SPEC.md 4.7).
 
@@ -322,7 +324,9 @@ def compute_module_reports(
         candidates = [
             (pr, files)
             for pr, files in touched[module]
-            if pr.merged_at >= metrics_cutoff and _is_large(files, policy)
+            if pr.merged_at >= metrics_cutoff
+            and (metrics_end is None or pr.merged_at < metrics_end)
+            and _is_large(files, policy)
         ]
         qualifying, folded_count = _fold_change_copies(candidates)
         count = len(qualifying)
@@ -363,3 +367,116 @@ def compute_module_reports(
             )
         )
     return reports
+
+
+# --- Period-over-period drift and continuity ---------------------------------
+
+
+def compute_module_concentration(
+    records: Iterable[PullRequestRecord],
+    policy: CognitivePolicy,
+    privacy_cutoff: datetime,
+) -> dict[str, dict[str, object]]:
+    """Return per-module contributor concentration over the contributor window.
+
+    The share is the number of pull requests in which one pseudonymous token
+    took part (as author, reviewer or commenter), divided by all token
+    participations for the module. No token itself leaves this function.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    bases: dict[str, str] = {}
+    for pr in records:
+        if pr.merged_at is None or pr.merged_at < privacy_cutoff or pr.is_bot_author:
+            continue
+        buckets = group_files_with_basis(pr.files, policy)
+        for module, (_files, basis) in buckets.items():
+            known = bases.get(module)
+            bases[module] = basis if known is None else higher_confidence_basis(known, basis)
+            tokens: set[str] = {pr.author_token}
+            for review in pr.reviews:
+                if not review.is_bot:
+                    tokens.add(review.reviewer_token)
+            for comment in pr.inline_comments + pr.conversation_comments:
+                if not comment.is_bot:
+                    tokens.add(comment.author_token)
+            module_counts = counts.setdefault(module, {})
+            for token in tokens:
+                module_counts[token] = module_counts.get(token, 0) + 1
+
+    result: dict[str, dict[str, object]] = {}
+    for module in sorted(counts):
+        module_counts = counts[module]
+        total = sum(module_counts.values())
+        top_share = max(module_counts.values()) / total if total else 0.0
+        if top_share < 0.5:
+            bucket = "under_50_pct"
+        elif top_share < 0.8:
+            bucket = "50_to_79_pct"
+        else:
+            bucket = "80_pct_or_more"
+        result[module] = {
+            "top_share": top_share,
+            "bucket": bucket,
+            "single_maintainer": len(module_counts) == 1 or top_share >= 0.8,
+            "concentration_risk": (
+                "MODERATE_CONCENTRATION" if top_share > 0.70 else "HEALTHY"
+            ),
+            "basis": bases[module],
+        }
+    return result
+
+
+def compute_diligence_continuity(
+    records: Iterable[PullRequestRecord],
+    policy: CognitivePolicy,
+    privacy_cutoff: datetime,
+) -> dict[str, object]:
+    """Aggregate continuity counts for diligence mode (no identifiers, no rankings)."""
+    concentration = compute_module_concentration(records, policy, privacy_cutoff)
+    buckets = {"under_50_pct": 0, "50_to_79_pct": 0, "80_pct_or_more": 0}
+    single_maintainer = 0
+    unowned = 0
+    for data in concentration.values():
+        buckets[str(data["bucket"])] = buckets.get(str(data["bucket"]), 0) + 1
+        if data["single_maintainer"]:
+            single_maintainer += 1
+        if data["basis"] not in ("CODEOWNERS", "COGNITIVE_MD"):
+            unowned += 1
+    return {
+        "single_maintainer_module_count": single_maintainer,
+        "unowned_tier2_module_count": unowned,
+        "modules_by_concentration_bucket": buckets,
+    }
+
+
+def compute_drift_delta(current: ModuleReport, previous: ModuleReport | None) -> dict | None:
+    """Compare a reported module with its previous-window report.
+
+    A previous report that was suppressed has no numbers, so it yields no
+    delta; this keeps the previous window's small-sample suppression intact.
+    """
+    if current.status != "REPORTED" or previous is None or previous.status != "REPORTED":
+        return None
+    if current.zero_comment_approval_rate is None or previous.zero_comment_approval_rate is None:
+        return None
+    zero_delta = round(current.zero_comment_approval_rate - previous.zero_comment_approval_rate, 3)
+    median_delta: float | None = None
+    if (
+        current.median_last_push_to_approval_min is not None
+        and previous.median_last_push_to_approval_min is not None
+    ):
+        median_delta = round(
+            current.median_last_push_to_approval_min - previous.median_last_push_to_approval_min,
+            1,
+        )
+    if zero_delta > 0 or (median_delta is not None and median_delta > 0):
+        direction = "DEGRADING"
+    elif zero_delta < 0 or (median_delta is not None and median_delta < 0):
+        direction = "IMPROVING"
+    else:
+        direction = "STABLE"
+    return {
+        "zero_comment_approval_rate_delta": zero_delta,
+        "median_approval_min_delta": median_delta,
+        "direction": direction,
+    }

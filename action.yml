@@ -14,10 +14,18 @@ inputs:
     description: "Token for the GitHub API."
     required: false
     default: ${{ github.token }}
+  gitlab-token:
+    description: "Token for the GitLab API when provider is gitlab."
+    required: false
+    default: ""
   repo:
     description: "Repository to scan, as OWNER/REPO."
     required: false
     default: ${{ github.repository }}
+  provider:
+    description: "Version control provider: github or gitlab."
+    required: false
+    default: "github"
   policy:
     description: "Path to the policy file, relative to the workspace."
     required: false
@@ -46,6 +54,38 @@ inputs:
     description: "true to fail the job when a module is flagged HIGH_REVIEW_COMPRESSION."
     required: false
     default: "false"
+  checkpoint-file:
+    description: "Checkpoint file path for resuming a scan after exit code 4."
+    required: false
+    default: ""
+  mode:
+    description: "Privacy mode: internal or diligence."
+    required: false
+    default: ""
+  authorize-diligence-export:
+    description: "true to authorize an aggregate diligence export with mode diligence."
+    required: false
+    default: "false"
+  sbom:
+    description: "Path to an SBOM file for the yours lane."
+    required: false
+    default: ""
+  push-receipt:
+    description: "true to push the verified export to the configured ledger."
+    required: false
+    default: "false"
+  endpoint:
+    description: "Ledger endpoint URL for push-receipt (alias)."
+    required: false
+    default: ""
+  ledger-endpoint:
+    description: "Ledger endpoint URL for push-receipt."
+    required: false
+    default: ""
+  ledger-token:
+    description: "Ledger token for push-receipt. Pass it from a secret."
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -63,7 +103,9 @@ runs:
         # Inputs reach the shell through the environment, never by interpolation,
         # so a crafted input cannot inject shell commands.
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITLAB_TOKEN: ${{ inputs.gitlab-token }}
         FIRMSAFE_REPO: ${{ inputs.repo }}
+        FIRMSAFE_PROVIDER: ${{ inputs.provider }}
         FIRMSAFE_POLICY: ${{ inputs.policy }}
         FIRMSAFE_HEURISTIC: ${{ inputs.heuristic-tiers }}
         FIRMSAFE_DAYS: ${{ inputs.days }}
@@ -71,11 +113,27 @@ runs:
         FIRMSAFE_OUT_JSON: ${{ inputs.out-json }}
         FIRMSAFE_OUT_MD: ${{ inputs.out-md }}
         FIRMSAFE_FAIL_ON_HIGH_RISK: ${{ inputs.fail-on-high-risk }}
+        FIRMSAFE_CHECKPOINT_FILE: ${{ inputs.checkpoint-file }}
+        FIRMSAFE_MODE: ${{ inputs.mode }}
+        FIRMSAFE_AUTHORIZE_DILIGENCE: ${{ inputs.authorize-diligence-export }}
+        FIRMSAFE_SBOM: ${{ inputs.sbom }}
+        FIRMSAFE_PUSH_RECEIPT: ${{ inputs.push-receipt }}
+        FIRMSAFE_ENDPOINT: ${{ inputs.endpoint }}
+        FIRMSAFE_LEDGER_ENDPOINT: ${{ inputs.ledger-endpoint }}
+        FIRMSAFE_LEDGER_TOKEN: ${{ inputs.ledger-token }}
         PYTHONPATH: ${{ github.action_path }}/src
       run: |
         options=()
         if [ "$FIRMSAFE_HEURISTIC" = "true" ]; then options+=(--heuristic-tiers); fi
         if [ "$FIRMSAFE_FAIL_ON_HIGH_RISK" = "true" ]; then options+=(--fail-on-high-risk); fi
+        if [ -n "$FIRMSAFE_PROVIDER" ]; then options+=(--provider "$FIRMSAFE_PROVIDER"); fi
+        if [ -n "$FIRMSAFE_CHECKPOINT_FILE" ]; then options+=(--checkpoint-file "$FIRMSAFE_CHECKPOINT_FILE"); fi
+        if [ -n "$FIRMSAFE_MODE" ]; then options+=(--mode "$FIRMSAFE_MODE"); fi
+        if [ "$FIRMSAFE_AUTHORIZE_DILIGENCE" = "true" ]; then options+=(--authorize-diligence-export); fi
+        if [ -n "$FIRMSAFE_SBOM" ]; then options+=(--sbom "$FIRMSAFE_SBOM"); fi
+        if [ "$FIRMSAFE_PUSH_RECEIPT" = "true" ]; then options+=(--push-receipt); fi
+        ledger_endpoint="${FIRMSAFE_ENDPOINT:-$FIRMSAFE_LEDGER_ENDPOINT}"
+        if [ -n "$ledger_endpoint" ]; then options+=(--endpoint "$ledger_endpoint"); fi
         # Exit 1 (high risk) and every other exit code must fail this step, so
         # the code is kept for the publishing steps before it is returned.
         set +e
