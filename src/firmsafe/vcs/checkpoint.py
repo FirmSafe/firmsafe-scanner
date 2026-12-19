@@ -20,6 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from firmsafe.models import (
+    BASIS_BRANCH_RULE,
+    BASIS_CODEOWNERS,
+    BASIS_FILE_TREE,
     CognitivePolicy,
     CommentEvent,
     CommitEvent,
@@ -33,9 +36,13 @@ from firmsafe.models import (
     ReviewEvent,
     SafeComplianceConfig,
     ThresholdsConfig,
+    TierRule,
     YoursIPHygieneConfig,
 )
-from firmsafe.policy import make_tier_rule
+
+# Bases of the Tier-2 paths a heuristic scan finds in the repository itself.
+DISCOVERY_BASES = frozenset({BASIS_CODEOWNERS, BASIS_BRANCH_RULE, BASIS_FILE_TREE})
+from firmsafe.policy import MAX_POLICY_BYTES, make_tier_rule
 from firmsafe.privacy import EphemeralPseudonymizer
 
 CHECKPOINT_SCHEMA_VERSION = "0.2.0-checkpoint"
@@ -143,7 +150,6 @@ def _policy_mapping(policy: CognitivePolicy) -> dict[str, Any]:
         "org_profile": {
             "region": policy.org_profile.region,
             "sector": policy.org_profile.sector,
-            "data_classes": list(policy.org_profile.data_classes),
             "frameworks": list(policy.org_profile.frameworks),
         },
         "oversight": None
@@ -178,18 +184,78 @@ def _policy_mapping(policy: CognitivePolicy) -> dict[str, Any]:
             "comment_language": safe.comment_language,
         },
         "lanes": list(policy.lanes),
-        "context_notes": policy.context_notes,
+        "context_notes_sha256": _sha256_hex(policy.context_notes),
     }
 
 
+def _policy_fingerprint_mapping(policy: CognitivePolicy) -> dict[str, Any]:
+    mapping = _policy_mapping(policy)
+    mapping["org_profile"] = {
+        **mapping["org_profile"],
+        "data_classes": list(policy.org_profile.data_classes),
+    }
+    return mapping
+
+
 def policy_fingerprint(policy: CognitivePolicy) -> str:
-    canonical = json.dumps(_policy_mapping(policy), sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(
+        _policy_fingerprint_mapping(policy), sort_keys=True, separators=(",", ":")
+    )
     return _sha256_hex("firmsafe-checkpoint-policy:v1:" + canonical)
 
 
-def _policy_from_mapping(data: Any) -> CognitivePolicy:
+def _fingerprint_without_tier_2_rules(policy: CognitivePolicy) -> str:
+    # A policy must have at least one Tier-2 path, so the rules are left out
+    # of the mapping here instead of removed from the policy.
+    mapping = _policy_fingerprint_mapping(policy)
+    del mapping["tier_2_rules"]
+    canonical = json.dumps(mapping, sort_keys=True, separators=(",", ":"))
+    return _sha256_hex("firmsafe-checkpoint-policy:v1:" + canonical)
+
+
+def _restored_policy_matches(
+    effective: CognitivePolicy,
+    requested_policy: CognitivePolicy,
+    requested_fingerprint: str,
+) -> bool:
+    """Whether a restored policy is the policy the scan was given.
+
+    Outside heuristic mode both must be the same policy. A heuristic scan
+    widens its Tier-2 paths with what it finds in the repository (CODEOWNERS,
+    branch rules, the file tree), so there every other setting must be the
+    same, every requested path must be present and each further path must
+    carry a basis from that discovery. What the discovery found cannot be
+    checked without asking the repository again.
+    """
+    if requested_policy.policy_mode != "heuristic":
+        return policy_fingerprint(effective) == requested_fingerprint
+    if _fingerprint_without_tier_2_rules(effective) != _fingerprint_without_tier_2_rules(
+        requested_policy
+    ):
+        return False
+
+    def key(rule: TierRule) -> tuple[str, str, bool]:
+        return (rule.raw_pattern, rule.basis, rule.ignore_case)
+
+    restored = {key(rule) for rule in effective.tier_2_rules}
+    wanted = {key(rule) for rule in requested_policy.tier_2_rules}
+    further = restored - wanted
+    return wanted <= restored and all(basis in DISCOVERY_BASES for _, basis, _ in further)
+
+
+def _policy_from_mapping(
+    data: Any, requested_policy: CognitivePolicy | None = None
+) -> CognitivePolicy:
     try:
         if not isinstance(data, dict):
+            raise ValueError
+        try:
+            encoded = json.dumps(
+                data, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            raise ValueError
+        if len(encoded) > MAX_POLICY_BYTES:
             raise ValueError
         privacy = data["privacy"]
         thresholds = data["thresholds"]
@@ -214,7 +280,9 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
             )
 
         def string_tuple(value: Any) -> tuple[str, ...]:
-            if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
+            if not isinstance(value, list) or not all(
+                isinstance(part, str) and part.strip() for part in value
+            ):
                 raise ValueError
             return tuple(value)
 
@@ -228,9 +296,19 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
         yours = mapping_section(data["yours_ip_hygiene"])
         safe = mapping_section(data["safe_compliance"])
         lanes = string_tuple(data["lanes"])
-        context_notes = data["context_notes"]
-        if not isinstance(context_notes, str):
+        notes_digest = data["context_notes_sha256"]
+        if (
+            not isinstance(notes_digest, str)
+            or len(notes_digest) != 64
+            or any(char not in "0123456789abcdef" for char in notes_digest)
+        ):
             raise ValueError
+        if requested_policy is None:
+            context_notes = ""
+            data_classes: tuple[str, ...] = ()
+        else:
+            context_notes = requested_policy.context_notes
+            data_classes = requested_policy.org_profile.data_classes
 
         return CognitivePolicy(
             spec_version=data["spec_version"],
@@ -256,7 +334,7 @@ def _policy_from_mapping(data: Any) -> CognitivePolicy:
             org_profile=OrgProfile(
                 region=org["region"],
                 sector=org["sector"],
-                data_classes=string_tuple(org["data_classes"]),
+                data_classes=data_classes,
                 frameworks=string_tuple(org["frameworks"]),
             ),
             oversight=OversightConfig(
@@ -553,7 +631,9 @@ def serialize_checkpoint(state: CheckpointState) -> dict[str, Any]:
     }
 
 
-def deserialize_checkpoint(data: Any) -> CheckpointState:
+def deserialize_checkpoint(
+    data: Any, requested_policy: CognitivePolicy | None = None
+) -> CheckpointState:
     try:
         if not isinstance(data, dict) or data.get("schema_version") != CHECKPOINT_SCHEMA_VERSION:
             raise PolicyConfigError("checkpoint file is invalid")
@@ -617,10 +697,15 @@ def deserialize_checkpoint(data: Any) -> CheckpointState:
             if tier_two != recomputed_tier_two or analyzed < recomputed_tier_two:
                 raise PolicyConfigError("checkpoint file is invalid")
             tier_two = recomputed_tier_two
+        effective_policy = _policy_from_mapping(data["effective_policy"], requested_policy)
+        if requested_policy is not None and not _restored_policy_matches(
+            effective_policy, requested_policy, requested
+        ):
+            raise PolicyConfigError("checkpoint does not match this scan policy")
         return CheckpointState(
             repo_fingerprint=fingerprint,
             requested_policy_fingerprint=requested,
-            effective_policy=_policy_from_mapping(data["effective_policy"]),
+            effective_policy=effective_policy,
             scanned_at=scanned_at,
             metrics_cutoff=metrics_cutoff,
             privacy_cutoff=privacy_cutoff,
@@ -638,11 +723,15 @@ def deserialize_checkpoint(data: Any) -> CheckpointState:
         raise PolicyConfigError("checkpoint file is invalid") from None
 
 
-def load_checkpoint(path: str | os.PathLike[str]) -> CheckpointState | None:
+def load_checkpoint(
+    path: str | os.PathLike[str], requested_policy: CognitivePolicy | None = None
+) -> CheckpointState | None:
     """Read a checkpoint, or return None when the file does not exist.
 
     The path is opened without following symbolic links, checked for a regular
-    file and size before reading, and read with a bounded size.
+    file and size before reading, and read with a bounded size. With
+    ``requested_policy``, the restored effective policy is checked against
+    that policy and takes the free-form policy fields from it.
     """
     target = Path(path)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -679,7 +768,7 @@ def load_checkpoint(path: str | os.PathLike[str]) -> CheckpointState | None:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise PolicyConfigError("checkpoint file is invalid") from None
-    return deserialize_checkpoint(data)
+    return deserialize_checkpoint(data, requested_policy)
 
 
 def save_checkpoint(path: str | os.PathLike[str], state: CheckpointState) -> None:

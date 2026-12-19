@@ -14,7 +14,7 @@ from firmsafe import cli
 from firmsafe.ingest_github import GitHubClient
 from firmsafe.metrics import compute_module_reports
 from firmsafe.models import ApiBudgetError, PolicyConfigError
-from firmsafe.policy import heuristic_policy, policy_from_mapping
+from firmsafe.policy import MAX_POLICY_BYTES, heuristic_policy, policy_from_mapping
 from firmsafe.vcs.checkpoint import (
     CHECKPOINT_KEYS,
     load_checkpoint,
@@ -412,7 +412,7 @@ def test_resumed_scan_restores_the_complete_policy(tmp_path, fake):
         client(max_api_requests=6).scan(
             "acme/shop", V2_POLICY, now=NOW, checkpoint_file=checkpoint
         )
-    saved = load_checkpoint(checkpoint)
+    saved = load_checkpoint(checkpoint, V2_POLICY)
     assert saved is not None
     assert saved.effective_policy.org_profile.frameworks == (
         "ISO_27001_2022",
@@ -435,6 +435,96 @@ def test_resumed_scan_restores_the_complete_policy(tmp_path, fake):
     assert resumed.policy.lanes == V2_POLICY.lanes
     assert resumed.policy.context_notes == V2_POLICY.context_notes
     assert policy_fingerprint(resumed.policy) == policy_fingerprint(V2_POLICY)
+
+
+def test_github_resume_refuses_a_tampered_effective_policy(tmp_path, fake):
+    make_prs(fake)
+    checkpoint = tmp_path / "tampered.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=6).scan(
+            "acme/shop", V2_POLICY, now=NOW, checkpoint_file=checkpoint
+        )
+    base = checkpoint_payload(checkpoint)
+    mutations = [
+        lambda policy: policy["privacy"].__setitem__("min_distinct_contributors_k", 3),
+        lambda policy: policy["oversight"].__setitem__("compare_previous_window", False),
+        lambda policy: policy["org_profile"].__setitem__("frameworks", ["DORA"]),
+        lambda policy: policy["tier_2_rules"][0].__setitem__(
+            "raw_pattern", "services/other/**"
+        ),
+    ]
+    for mutate in mutations:
+        payload = copy.deepcopy(base)
+        mutate(payload["effective_policy"])
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(PolicyConfigError, match="does not match this scan policy"):
+            client(max_api_requests=100).scan(
+                "acme/shop", V2_POLICY, now=NOW, checkpoint_file=checkpoint
+            )
+
+
+def test_checkpoint_keeps_free_form_policy_fields_out(tmp_path, fake):
+    mapping = v2_mapping()
+    mapping["org_profile"]["data_classes"] = ["SENSITIVE-DATA-CLASS-MARKER"]
+    notes = "SENSITIVE-NOTES-MARKER operator notes"
+    policy = policy_from_mapping(mapping, notes=notes)
+    make_prs(fake)
+    checkpoint = tmp_path / "free-text.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=6).scan(
+            "acme/shop", policy, now=NOW, checkpoint_file=checkpoint
+        )
+    raw = checkpoint.read_text(encoding="utf-8")
+    payload = checkpoint_payload(checkpoint)
+    assert "SENSITIVE-NOTES-MARKER" not in raw
+    assert "SENSITIVE-DATA-CLASS-MARKER" not in raw
+    assert "context_notes" not in payload["effective_policy"]
+    assert "data_classes" not in payload["effective_policy"]["org_profile"]
+    assert len(payload["effective_policy"]["context_notes_sha256"]) == 64
+
+    other_notes = policy_from_mapping(mapping, notes="different operator notes")
+    with pytest.raises(PolicyConfigError, match="does not match this scan policy"):
+        client(max_api_requests=100).scan(
+            "acme/shop", other_notes, now=NOW, checkpoint_file=checkpoint
+        )
+
+    other_mapping = copy.deepcopy(mapping)
+    other_mapping["org_profile"]["data_classes"] = ["another-data-class"]
+    other_classes = policy_from_mapping(other_mapping, notes=notes)
+    with pytest.raises(PolicyConfigError, match="does not match this scan policy"):
+        client(max_api_requests=100).scan(
+            "acme/shop", other_classes, now=NOW, checkpoint_file=checkpoint
+        )
+
+    resumed = client(max_api_requests=100).scan(
+        "acme/shop", policy, now=NOW, checkpoint_file=checkpoint
+    )
+    assert not checkpoint.exists()
+    assert resumed.policy.org_profile == policy.org_profile
+    assert resumed.policy.context_notes == policy.context_notes
+    assert policy_fingerprint(resumed.policy) == policy_fingerprint(policy)
+
+
+def test_checkpoint_refuses_oversized_policy_fields(tmp_path, fake):
+    make_prs(fake)
+    checkpoint = tmp_path / "oversized-policy.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=6).scan(
+            "acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint
+        )
+    base = checkpoint_payload(checkpoint)
+    huge_string = copy.deepcopy(base)
+    huge_string["effective_policy"]["policy_owner"] = "x" * (MAX_POLICY_BYTES + 1)
+    huge_list = copy.deepcopy(base)
+    huge_list["effective_policy"]["exclusions"]["bot_authors"] = [
+        "bot-account"
+    ] * (MAX_POLICY_BYTES // 10)
+    for payload in (huge_string, huge_list):
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(PolicyConfigError, match="checkpoint file is invalid"):
+            client(max_api_requests=100).scan(
+                "acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint
+            )
 
 
 def test_v020_checkpoint_without_the_complete_policy_exits_3(
@@ -572,4 +662,86 @@ def test_resumed_scan_rejects_corrupted_counts_and_listing_page(tmp_path, fake):
         with pytest.raises(PolicyConfigError, match="checkpoint file is invalid"):
             client(max_api_requests=100).scan(
                 "acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint
+            )
+
+
+def test_heuristic_scan_resumes_after_discovery_widened_the_rules(tmp_path, fake):
+    make_prs(fake)
+    fake.repository = {"default_branch": "main"}
+    fake.tree = {
+        "truncated": False,
+        "tree": [
+            {"path": ".github/workflows/release.yml", "type": "blob"},
+            {"path": "services/billing/0.py", "type": "blob"},
+        ],
+    }
+    checkpoint = tmp_path / "heuristic-state.json"
+    # 3 discovery requests, 1 listing page and 5 requests for the first Tier-2
+    # PR; the next request is over the budget, so the scan stops after discovery.
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=10).scan(
+            "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
+        )
+    saved = checkpoint_payload(checkpoint)
+    assert saved["phase"] == "fetching"
+    widened = saved["effective_policy"]["tier_2_rules"]
+    assert [rule["raw_pattern"] for rule in widened] != [
+        rule.raw_pattern for rule in heuristic_policy().tier_2_rules
+    ]
+    result = client(max_api_requests=100).scan(
+        "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
+    )
+    assert not checkpoint.exists()
+    assert len(result.records) == 3
+
+
+def test_github_resume_refuses_a_tampered_heuristic_policy(tmp_path, fake):
+    make_prs(fake)
+    fake.repository = {"default_branch": "main"}
+    fake.tree = {
+        "truncated": False,
+        "tree": [
+            {"path": ".github/workflows/release.yml", "type": "blob"},
+            {"path": "services/billing/0.py", "type": "blob"},
+        ],
+    }
+    checkpoint = tmp_path / "tampered-heuristic.json"
+    with pytest.raises(ApiBudgetError):
+        client(max_api_requests=10).scan(
+            "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
+        )
+    base = checkpoint_payload(checkpoint)
+    keyword_rules = [rule.raw_pattern for rule in heuristic_policy().tier_2_rules]
+    found = [rule for rule in base["effective_policy"]["tier_2_rules"] if rule["basis"] == "FILE_TREE"]
+    assert [rule["raw_pattern"] for rule in found] == [".github/workflows/**"]
+
+    def drop_keyword_rules(rules):
+        kept = [rule for rule in rules if rule["raw_pattern"] not in keyword_rules]
+        assert kept
+        rules[:] = kept
+
+    def relabel_found_rule(rules):
+        next(rule for rule in rules if rule["raw_pattern"] == ".github/workflows/**")["basis"] = "KEYWORD"
+
+    def add_foreign_rule(rules):
+        rules.append({"raw_pattern": "secrets/**", "basis": "COGNITIVE_MD", "ignore_case": False})
+
+    mutations = [
+        lambda policy: policy["thresholds"].__setitem__("large_pr_net_loc", 999),
+        lambda policy: policy.__setitem__("policy_mode", "cognitive_md"),
+        lambda policy: drop_keyword_rules(policy["tier_2_rules"]),
+        lambda policy: relabel_found_rule(policy["tier_2_rules"]),
+        lambda policy: add_foreign_rule(policy["tier_2_rules"]),
+    ]
+    for mutate in mutations:
+        payload = copy.deepcopy(base)
+        mutate(payload["effective_policy"])
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+        # Every change is refused with a fixed message; the mode change fails
+        # the policy validation itself.
+        with pytest.raises(
+            PolicyConfigError, match="checkpoint (file is invalid|does not match this scan policy)"
+        ):
+            client(max_api_requests=100).scan(
+                "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
             )
