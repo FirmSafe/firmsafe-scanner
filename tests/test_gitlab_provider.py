@@ -566,8 +566,8 @@ def test_gitlab_scan_checkpoint_resume_continues_without_listing_again(tmp_path,
     )
 
 
-def test_gitlab_scan_checkpoint_resume_keeps_the_complete_policy(tmp_path, gitlab):
-    policy = policy_from_mapping(
+def gitlab_v2_policy(notes: str = "Policy context notes for the resumed GitLab scan."):
+    return policy_from_mapping(
         {
             "schema_version": "0.2.0",
             "mode": "internal",
@@ -606,8 +606,12 @@ def test_gitlab_scan_checkpoint_resume_keeps_the_complete_policy(tmp_path, gitla
             },
             "lanes": ["oversight", "yours", "safe"],
         },
-        notes="Policy context notes for the resumed GitLab scan.",
+        notes=notes,
     )
+
+
+def test_gitlab_scan_checkpoint_resume_keeps_the_complete_policy(tmp_path, gitlab):
+    policy = gitlab_v2_policy()
     checkpoint = tmp_path / "cp-v2.json"
     with pytest.raises(ApiBudgetError):
         make_provider(gitlab, max_api_requests=3, policy=policy).scan(
@@ -633,6 +637,34 @@ def test_gitlab_scan_checkpoint_resume_keeps_the_complete_policy(tmp_path, gitla
     assert resumed.policy.safe_compliance == policy.safe_compliance
     assert resumed.policy.lanes == policy.lanes
     assert resumed.policy.context_notes == policy.context_notes
+
+
+def test_gitlab_resume_refuses_a_tampered_effective_policy(tmp_path, gitlab):
+    policy = gitlab_v2_policy()
+    checkpoint = tmp_path / "cp-tampered.json"
+    with pytest.raises(ApiBudgetError):
+        make_provider(gitlab, max_api_requests=3, policy=policy).scan(
+            policy, now=parse_gitlab_time(NOW, "now"), checkpoint_file=checkpoint
+        )
+    base = json.loads(checkpoint.read_text(encoding="utf-8"))
+    mutations = [
+        lambda effective: effective["privacy"].__setitem__("min_large_prs_n", 3),
+        lambda effective: effective["oversight"].__setitem__(
+            "compare_previous_window", False
+        ),
+        lambda effective: effective["org_profile"].__setitem__("frameworks", ["DORA"]),
+        lambda effective: effective["tier_2_rules"][0].__setitem__(
+            "raw_pattern", "services/other/**"
+        ),
+    ]
+    for mutate in mutations:
+        payload = json.loads(json.dumps(base))
+        mutate(payload["effective_policy"])
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(PolicyConfigError, match="does not match this scan policy"):
+            make_provider(gitlab, max_api_requests=100, policy=policy).scan(
+                policy, now=parse_gitlab_time(NOW, "now"), checkpoint_file=checkpoint
+            )
 
 
 @pytest.mark.parametrize(

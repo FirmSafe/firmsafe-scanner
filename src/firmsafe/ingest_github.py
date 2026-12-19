@@ -806,7 +806,7 @@ class GitHubClient:
 
         saved: CheckpointState | None = None
         if checkpoint_file is not None:
-            saved = load_checkpoint(checkpoint_file)
+            saved = load_checkpoint(checkpoint_file, policy)
             if saved is not None:
                 if saved.provider != "github":
                     raise PolicyConfigError("checkpoint file is invalid")
