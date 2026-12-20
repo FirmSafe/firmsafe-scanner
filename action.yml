@@ -30,7 +30,7 @@ inputs:
     description: "Path to the policy file, relative to the workspace."
     required: false
     default: "COGNITIVE.md"
-  heuristic-tiers:
+  heuristic-critical-paths:
     description: "true to scan without a policy file, using what the repository declares, its file tree and folder keywords."
     required: false
     default: "false"
@@ -116,7 +116,7 @@ runs:
         FIRMSAFE_REPO: ${{ inputs.repo }}
         FIRMSAFE_PROVIDER: ${{ inputs.provider }}
         FIRMSAFE_POLICY: ${{ inputs.policy }}
-        FIRMSAFE_HEURISTIC: ${{ inputs.heuristic-tiers }}
+        FIRMSAFE_HEURISTIC: ${{ inputs.heuristic-critical-paths }}
         FIRMSAFE_DAYS: ${{ inputs.days }}
         FIRMSAFE_MAX_API_REQUESTS: ${{ inputs.max-api-requests }}
         FIRMSAFE_OUT_JSON: ${{ inputs.out-json }}
@@ -133,7 +133,7 @@ runs:
         PYTHONPATH: ${{ github.action_path }}/src
       run: |
         options=()
-        if [ "$FIRMSAFE_HEURISTIC" = "true" ]; then options+=(--heuristic-tiers); fi
+        if [ "$FIRMSAFE_HEURISTIC" = "true" ]; then options+=(--heuristic-critical-paths); fi
         if [ "$FIRMSAFE_FAIL_ON_HIGH_RISK" = "true" ]; then options+=(--fail-on-high-risk); fi
         if [ -n "$FIRMSAFE_PROVIDER" ]; then options+=(--provider "$FIRMSAFE_PROVIDER"); fi
         if [ -n "$FIRMSAFE_CHECKPOINT_FILE" ]; then options+=(--checkpoint-file "$FIRMSAFE_CHECKPOINT_FILE"); fi

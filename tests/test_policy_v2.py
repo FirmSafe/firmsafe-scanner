@@ -55,10 +55,8 @@ privacy:
 thresholds:
   large_pr_net_loc: 150
   fast_approval_minutes: 2.5
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
+critical_paths:
+  - "services/billing/**"
 exclusions:
   bot_authors:
     - "dependabot[bot]"
@@ -75,7 +73,7 @@ Free text.
     assert pol.privacy.contributor_window_days == 270
     assert pol.thresholds.large_pr_net_loc == 150
     assert pol.thresholds.fast_approval_minutes == 2.5
-    assert pol.tier_2_rules[0].raw_pattern == "services/billing/**"
+    assert pol.critical_path_rules[0].raw_pattern == "services/billing/**"
     assert pol.exclusions.bot_authors == ("dependabot[bot]",)
     assert pol.exclusions.generated_and_lockfiles == ("**/package-lock.json",)
     assert pol.schema_version == "0.1.0"
@@ -92,7 +90,7 @@ def test_v2_policy_reads_every_key():
     assert pol.org_profile.sector == "fintech"
     assert pol.org_profile.data_classes == ("pii", "payment_card_or_financial")
     assert pol.org_profile.frameworks == ("ISO_27001_2022", "SOC_2", "GDPR", "DORA")
-    assert [rule.raw_pattern for rule in pol.tier_2_rules] == [
+    assert [rule.raw_pattern for rule in pol.critical_path_rules] == [
         "src/auth/**",
         "src/billing/**",
         "src/payments/**",
@@ -125,7 +123,7 @@ def test_v2_policy_reads_every_key():
     assert pol.yours_ip_hygiene.check_source_maps is True
     assert pol.safe_compliance is not None
     assert pol.safe_compliance.enabled is True
-    assert pol.safe_compliance.trigger_scope == "tier_2_and_signals"
+    assert pol.safe_compliance.trigger_scope == "critical_paths_and_signals"
     assert pol.safe_compliance.max_llm_files_per_pr == 25
     assert pol.safe_compliance.max_diff_chars_per_file == 12000
     assert pol.safe_compliance.post_inline_comments is False
@@ -138,7 +136,7 @@ def test_v2_policy_reads_every_key():
 
 def test_v2_policy_defaults_are_safe_when_sections_are_omitted():
     pol = parse_policy_text(
-        '---\nschema_version: "0.2.0"\ntier_2_paths:\n  - "src/**"\n---\n'
+        '---\nschema_version: "0.2.0"\ncritical_paths:\n  - "src/**"\n---\n'
     )
     assert pol.mode == "internal"
     assert pol.window_days == 90
@@ -156,7 +154,7 @@ def test_v2_policy_can_override_deny_and_warn_lists():
     pol = parse_policy_text(
         """---
 schema_version: "0.2.0"
-tier_2_paths: ["src/**"]
+critical_paths: ["src/**"]
 yours_ip_hygiene:
   copyleft_deny: ["GPL-3.0-only"]
   copyleft_warn: ["MPL-2.0"]
@@ -174,7 +172,7 @@ def test_v2_policy_can_select_diligence_and_lanes():
         """---
 schema_version: "0.2.0"
 mode: "diligence"
-tier_2_paths: ["src/**"]
+critical_paths: ["src/**"]
 lanes: ["oversight", "yours", "safe"]
 org_profile:
   frameworks: ["EU_AI_ACT"]
@@ -189,22 +187,22 @@ org_profile:
 @pytest.mark.parametrize(
     "document",
     [
-        '---\nschema_version: "0.3.0"\ntier_2_paths: ["src/**"]\n---\n',
-        '---\nschema_version: "0.2.0"\nmode: "public"\ntier_2_paths: ["src/**"]\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: []\n---\n',
+        '---\nschema_version: "0.3.0"\ncritical_paths: ["src/**"]\n---\n',
+        '---\nschema_version: "0.2.0"\nmode: "public"\ncritical_paths: ["src/**"]\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: []\n---\n',
         '---\nschema_version: "0.2.0"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nextra: true\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\norg_profile:\n  region: "MARS"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\norg_profile:\n  frameworks: ["SOC_1"]\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\noversight:\n  min_contributors_k: 2\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\noversight:\n  min_large_prs_n: 2\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\noversight:\n  window_days: 0\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\noversight:\n  enabled: "yes"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nsafe_compliance:\n  trigger_scope: "everything"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nsafe_compliance:\n  block_on_severity: "low"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nsafe_compliance:\n  comment_language: "xx"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nyours_ip_hygiene:\n  copyleft_deny: "AGPL-3.0-only"\n---\n',
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\nlanes: ["unknown"]\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nextra: true\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\norg_profile:\n  region: "MARS"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\norg_profile:\n  frameworks: ["SOC_1"]\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\noversight:\n  min_contributors_k: 2\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\noversight:\n  min_large_prs_n: 2\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\noversight:\n  window_days: 0\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\noversight:\n  enabled: "yes"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nsafe_compliance:\n  trigger_scope: "everything"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nsafe_compliance:\n  block_on_severity: "low"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nsafe_compliance:\n  comment_language: "xx"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nyours_ip_hygiene:\n  copyleft_deny: "AGPL-3.0-only"\n---\n',
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\nlanes: ["unknown"]\n---\n',
     ],
 )
 def test_invalid_v2_policies_raise_policy_config_error(document):
@@ -213,7 +211,7 @@ def test_invalid_v2_policies_raise_policy_config_error(document):
 
 
 def test_policy_notes_are_bounded():
-    text = "---\nschema_version: \"0.2.0\"\ntier_2_paths: [\"src/**\"]\n---\n" + "x" * 5000
+    text = "---\nschema_version: \"0.2.0\"\ncritical_paths: [\"src/**\"]\n---\n" + "x" * 5000
     assert len(extract_policy_notes(text)) == 2000
     assert len(parse_policy_text(text).context_notes) == 2000
 
@@ -221,7 +219,7 @@ def test_policy_notes_are_bounded():
 def test_deeply_nested_policy_yaml_is_a_clean_config_error():
     nested = "[" * 200 + "1" + "]" * 200
     document = (
-        '---\nschema_version: "0.2.0"\ntier_2_paths: ["src/**"]\n'
+        '---\nschema_version: "0.2.0"\ncritical_paths: ["src/**"]\n'
         f"extra: {nested}\n---\n"
     )
     with pytest.raises(PolicyConfigError):

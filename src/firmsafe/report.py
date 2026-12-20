@@ -39,7 +39,7 @@ DISCLOSURE = (
     "GitHub login strings and commit hashes were processed transiently in volatile memory "
     "using a per-run random 256-bit HMAC key discarded at exit. Zero personal data or source "
     "code diffs are persisted in this artifact; metrics are suppressed wherever fewer than 3 "
-    "distinct human contributors (180d) or fewer than 3 large Tier-2 PRs (`window_days`) exist, "
+    "distinct human contributors (180d) or fewer than 3 large critical code path PRs (`window_days`) exist, "
     "supporting EU Works-Council (`BetrVG § 87(1)(6)`) co-determination requirements."
 )
 
@@ -61,7 +61,7 @@ BASIS_LABELS: dict[str, str] = {
 BASIS_EXPLANATIONS: tuple[tuple[str, str], ...] = (
     (
         BASIS_COGNITIVE_MD,
-        "The reviewed COGNITIVE.md policy of the repository lists this path as Tier 2. This is "
+        "The reviewed COGNITIVE.md policy of the repository lists this path as a critical code path. This is "
         "the most reliable basis, because a person chose the path.",
     ),
     (
@@ -97,7 +97,7 @@ STATUS_SENTENCES: dict[str, str] = {
         "Suppressed: fewer than {k} distinct people contributed to it in the {window}-day contributor window."
     ),
     "SUPPRESSED_LOW_SAMPLE": (
-        "Suppressed: fewer than {n} large Tier 2 pull requests touched it in the {days}-day scan window."
+        "Suppressed: fewer than {n} large critical code path pull requests touched it in the {days}-day scan window."
     ),
 }
 
@@ -129,7 +129,7 @@ def build_summary(
         }
         if report.status == "REPORTED":
             for name in (
-                "large_tier2_pr_count",
+                "large_critical_path_pr_count",
                 "folded_duplicate_pr_count",
                 "zero_comment_approval_rate",
                 "fast_uncommented_approval_rate",
@@ -152,7 +152,7 @@ def build_summary(
             "contributor_window_days": contributor_window,
         },
         "repo_overview": dict(result.repo_overview),
-        "tier_2_modules": modules,
+        "critical_path_modules": modules,
     }
 
 
@@ -216,7 +216,7 @@ def build_summary_v2(
         }
         if report.status == "REPORTED":
             for name in (
-                "large_tier2_pr_count",
+                "large_critical_path_pr_count",
                 "folded_duplicate_pr_count",
                 "zero_comment_approval_rate",
                 "fast_uncommented_approval_rate",
@@ -282,7 +282,7 @@ def build_summary_v2(
                 "status": oversight_status,
                 "window_days": policy.window_days,
                 "repo_overview": dict(result.repo_overview),
-                "tier_2_modules": modules,
+                "critical_path_modules": modules,
                 "diligence_continuity": continuity,
             },
         },
@@ -415,7 +415,7 @@ def _render_markdown_v2(summary: dict[str, Any]) -> str:
     safe = lanes.get("safe_compliance", {})
     yours = lanes.get("yours_ip_hygiene", {})
     overview = oversight.get("repo_overview", {})
-    modules = oversight.get("tier_2_modules", [])
+    modules = oversight.get("critical_path_modules", [])
     privacy = summary.get("privacy_policy", {})
     days = int(oversight.get("window_days", 0))
     reported = [m for m in modules if m.get("status") == "REPORTED"]
@@ -442,22 +442,22 @@ def _render_markdown_v2(summary: dict[str, Any]) -> str:
         "",
         (
             f"This run applied k = {int(privacy.get('min_contributors_k', 3))} distinct contributors and "
-            f"N = {int(privacy.get('min_large_prs_n', 3))} large Tier 2 pull requests. "
+            f"N = {int(privacy.get('min_large_prs_n', 3))} large critical code path pull requests. "
             f"Model egress target: {escape_md_cell(str(privacy.get('llm_egress_target', 'none')))}. "
             "Source code persisted: "
             f"{'yes' if privacy.get('source_code_persisted') else 'no'}."
         ),
         "",
-        "## Tier 2 module review depth",
+        "## Critical code path review depth",
         "",
     ]
     if oversight.get("status") != "COMPLETED":
         lines += [f"Oversight lane status: {escape_md_cell(str(oversight.get('status', 'DISABLED')))}.", ""]
     elif not modules:
-        lines += ["No Tier 2 module was touched by a merged pull request in the scan window.", ""]
+        lines += ["No critical code path module was touched by a merged pull request in the scan window.", ""]
     else:
         lines += [
-            "| Module | Found by | Status | Large Tier 2 PRs | Copied PRs folded | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk | Concentration | Change vs previous window |",
+            "| Module | Found by | Status | Large critical code path PRs | Copied PRs folded | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk | Concentration | Change vs previous window |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for module in modules:
@@ -475,7 +475,7 @@ def _render_markdown_v2(summary: dict[str, Any]) -> str:
                     "| {name} | {found} | Reported | {count} | {folded} | {zero} | {fast} | {median} | {post} | {risk} | {conc} | {drift} |".format(
                         name=name,
                         found=found,
-                        count=int(module.get("large_tier2_pr_count", 0)),
+                        count=int(module.get("large_critical_path_pr_count", 0)),
                         folded=int(module.get("folded_duplicate_pr_count", 0)),
                         zero=_rate(module.get("zero_comment_approval_rate")),
                         fast=_rate(module.get("fast_uncommented_approval_rate")),
@@ -514,7 +514,7 @@ def _render_markdown_v2(summary: dict[str, Any]) -> str:
                 "| Count | Value |",
                 "| --- | --- |",
                 f"| Single-maintainer modules | {int(continuity.get('single_maintainer_module_count', 0))} |",
-                f"| Unowned Tier 2 modules | {int(continuity.get('unowned_tier2_module_count', 0))} |",
+                f"| Unowned critical code path modules | {int(continuity.get('unowned_critical_path_module_count', 0))} |",
                 f"| Modules with top contributor share under 50% | {int(buckets.get('under_50_pct', 0))} |",
                 f"| Modules with top contributor share 50–79% | {int(buckets.get('50_to_79_pct', 0))} |",
                 f"| Modules with top contributor share 80% or more | {int(buckets.get('80_pct_or_more', 0))} |",
@@ -535,7 +535,7 @@ def _render_markdown_v2(summary: dict[str, Any]) -> str:
         "",
         f"| Output | {SOC2_ACTIVE_COLUMN} | {SOC2_PROPOSED_COLUMN} |",
         "| --- | --- | --- |",
-        "| Tier 2 module review-depth metrics | CC8.1: evidence that changes to the critical paths a repository names are reviewed before merge. | CC7.1–CC7.3: change management for internally developed software, including whether changes were reviewed before deployment. |",
+        "| Critical code path review-depth metrics | CC8.1: evidence that changes to the critical paths a repository names are reviewed before merge. | CC7.1–CC7.3: change management for internally developed software, including whether changes were reviewed before deployment. |",
         "| Compliance and license findings | CC8.1: evidence of change-management and third-party risk checks. | CC7.1–CC7.3 and CC8.1: control evidence for internally developed and acquired components. |",
         "| Verification receipt (`[FIRMSAFE-VERIFY-PASS]` with SHA-256) | CC8.1: gives an auditor a checksum of the exact export that was reviewed. | CC7.1–CC7.3 and CC8.1: binds the evidence to a specific, unmodified artifact. |",
         "",
@@ -568,7 +568,7 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
     """Render firmsafe-report.md from a verified summary."""
     if summary.get("schema_version") == SCHEMA_VERSION_V2:
         return _render_markdown_v2(summary)
-    modules = summary["tier_2_modules"]
+    modules = summary["critical_path_modules"]
     overview = summary["repo_overview"]
     privacy = summary["privacy_policy"]
     days = summary["window_days"]
@@ -590,7 +590,7 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
         f"| Policy mode | {escape_md_cell(mode)} |",
         f"| Merged pull requests analyzed | {int(overview['total_merged_prs_analyzed'])} |",
         f"| Skipped (written by bots, or only ignored files) | {int(overview['bots_and_excluded_prs_skipped'])} |",
-        f"| Tier 2 pull requests | {int(overview['tier_2_merged_prs'])} ({_pct(float(overview['tier_2_pr_share_pct']) / 100)}) |",
+        f"| Critical code path pull requests | {int(overview['critical_path_merged_prs'])} ({_pct(float(overview['critical_path_pr_share_pct']) / 100)}) |",
         f"| Modules found | {len(modules)} ({len(reported)} reported, {len(suppressed)} suppressed) |",
         "",
         DISCLOSURE,
@@ -598,7 +598,7 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
         (
             f"This run applied the thresholds k = {int(privacy['min_contributors_k'])} distinct contributors "
             f"over {int(privacy['contributor_window_days'])} days and N = {int(privacy['min_large_prs_n'])} large "
-            f"Tier 2 pull requests over the {int(days)}-day scan window."
+            f"critical code path pull requests over the {int(days)}-day scan window."
         ),
         "",
         "**What the Found by column means.** Each module names the signal that found it:",
@@ -611,14 +611,14 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
         "When more than one signal finds the same module, the most reliable one is shown, in the order "
         "of the list above.",
         "",
-        "## Tier 2 module review depth",
+        "## Critical code path review depth",
         "",
     ]
     if not modules:
-        lines += ["No Tier 2 module was touched by a merged pull request in the scan window.", ""]
+        lines += ["No critical code path module was touched by a merged pull request in the scan window.", ""]
     else:
         lines += [
-            "| Module | Found by | Status | Large Tier 2 PRs | Copied PRs folded | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk |",
+            "| Module | Found by | Status | Large critical code path PRs | Copied PRs folded | Zero-comment approvals | Fast uncommented approvals | Median minutes from last change to approval | Commits after first review | Risk |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for module in modules:
@@ -629,7 +629,7 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
                     "| {name} | {found} | Reported | {count} | {folded} | {zero} | {fast} | {median} | {post} | {risk} |".format(
                         name=name,
                         found=found,
-                        count=int(module["large_tier2_pr_count"]),
+                        count=int(module["large_critical_path_pr_count"]),
                         folded=int(module["folded_duplicate_pr_count"]),
                         zero=_rate(module["zero_comment_approval_rate"]),
                         fast=_rate(module["fast_uncommented_approval_rate"]),
@@ -655,13 +655,13 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
                 )
         lines += [
             "",
-            "A large Tier 2 pull request adds or changes code and is not deletion-dominated: it has more than one added line per "
+            "A large critical code path pull request adds or changes code and is not deletion-dominated: it has more than one added line per "
             "100 deleted lines in the module. Copies of one change count once, and the table keeps the review evidence of the "
             "earliest pull request opened for that change. Copied PRs folded is the number removed from the sample by this rule. "
             "A zero-comment approval is an approval by a person other than the author, with no comment, "
             "change request or substantive review and no pairing signal. A fast uncommented approval came "
             "within the configured minutes after the last change was ready for review. Rates are shares of "
-            "the module's large Tier 2 pull requests.",
+            "the module's large critical code path pull requests.",
             "",
         ]
     if safe_result is not None:
@@ -675,7 +675,7 @@ def render_markdown(summary: dict[str, Any], safe_result: SafeLaneResult | None 
         "",
         f"| Output | {SOC2_ACTIVE_COLUMN} | {SOC2_PROPOSED_COLUMN} |",
         "| --- | --- | --- |",
-        "| Tier 2 module review-depth metrics | CC8.1: evidence that changes to the critical paths a repository names are reviewed before merge. | CC7.1–CC7.3: change management for internally developed software, including whether changes were reviewed before deployment. |",
+        "| Critical code path review-depth metrics | CC8.1: evidence that changes to the critical paths a repository names are reviewed before merge. | CC7.1–CC7.3: change management for internally developed software, including whether changes were reviewed before deployment. |",
         "| Declared, file-tree and keyword bases (`Found by`) | CC8.1: shows which changes to critical paths a repository declared (CODEOWNERS, branch rules) and which were inferred. | CC7.1–CC7.3: separates declared critical paths from inferred ones when assessing change control coverage. |",
         "| Suppressed modules | CC8.1: shows that evidence is withheld where it could identify one or two people, without hiding that the path was touched. | CC8.1: documents a privacy control over evidence about internally developed software. |",
         "| Verification receipt (`[FIRMSAFE-VERIFY-PASS]` with SHA-256) | CC8.1: gives an auditor a checksum of the exact export that was reviewed. | CC7.1–CC7.3 and CC8.1: binds the evidence to a specific, unmodified artifact. |",
@@ -731,7 +731,7 @@ def render_summary_comment(summary: dict[str, Any]) -> str:
             f"Mode: {summary.get('mode', 'internal')}. Provider: {summary.get('vcs_provider', '')}.",
             f"Safe compliance findings: {sum(int(v) for v in safe.get('finding_counts', {}).values())}. "
             f"License hygiene findings: {sum(int(v) for v in yours.get('finding_counts', {}).values())}. "
-            f"Oversight modules: {len(oversight.get('tier_2_modules', []))}.",
+            f"Oversight modules: {len(oversight.get('critical_path_modules', []))}.",
             "",
         ]
         safe_findings = safe.get("findings") or []
@@ -762,13 +762,13 @@ def render_summary_comment(summary: dict[str, Any]) -> str:
         lines.append("No source code, diff text or personal data is included in this comment.")
         return "\n".join(lines)
 
-    modules = summary.get("tier_2_modules", [])
+    modules = summary.get("critical_path_modules", [])
     overview = summary.get("repo_overview", {})
     lines = [
         "### FirmSafe review-depth summary",
         "",
         f"Merged pull requests analyzed: {int(overview.get('total_merged_prs_analyzed', 0))}. "
-        f"Tier 2 pull requests: {int(overview.get('tier_2_merged_prs', 0))}. "
+        f"Critical code path pull requests: {int(overview.get('critical_path_merged_prs', 0))}. "
         f"Modules: {len(modules)}.",
         "",
     ]
@@ -778,7 +778,7 @@ def render_summary_comment(summary: dict[str, Any]) -> str:
             risk_flag = escape_md_cell(str(module.get("risk_flag", "")))
             lines.append(
                 f"- `{module_name}` — {risk_flag}, "
-                f"{int(module.get('large_tier2_pr_count', 0))} large Tier 2 changes"
+                f"{int(module.get('large_critical_path_pr_count', 0))} large critical code path changes"
             )
         else:
             status = escape_md_cell(str(module.get("status", "")))

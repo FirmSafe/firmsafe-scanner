@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "firmsafe"
 version = "0.2.0"
-description = "Zero-code-retention Tier-2 PR review-depth governance CLI"
+description = "Zero-code-retention critical code path PR review-depth governance CLI"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

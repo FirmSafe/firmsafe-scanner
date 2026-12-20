@@ -35,15 +35,15 @@ def v01_receipt() -> dict:
         "repo_overview": {
             "total_merged_prs_analyzed": 120,
             "bots_and_excluded_prs_skipped": 20,
-            "tier_2_merged_prs": 24,
-            "tier_2_pr_share_pct": 20.0,
+            "critical_path_merged_prs": 24,
+            "critical_path_pr_share_pct": 20.0,
         },
-        "tier_2_modules": [
+        "critical_path_modules": [
             {
                 "module_path": "services/billing",
                 "status": "REPORTED",
                 "basis": "COGNITIVE_MD",
-                "large_tier2_pr_count": 9,
+                "large_critical_path_pr_count": 9,
                 "folded_duplicate_pr_count": 4,
                 "zero_comment_approval_rate": 0.444,
                 "fast_uncommented_approval_rate": 0.222,
@@ -128,15 +128,15 @@ def v02_receipt() -> dict:
                 "repo_overview": {
                     "total_merged_prs_analyzed": 10,
                     "bots_and_excluded_prs_skipped": 1,
-                    "tier_2_merged_prs": 5,
-                    "tier_2_pr_share_pct": 50.0,
+                    "critical_path_merged_prs": 5,
+                    "critical_path_pr_share_pct": 50.0,
                 },
-                "tier_2_modules": [
+                "critical_path_modules": [
                     {
                         "module_path": "src/billing",
                         "status": "REPORTED",
                         "basis": "COGNITIVE_MD",
-                        "large_tier2_pr_count": 4,
+                        "large_critical_path_pr_count": 4,
                         "folded_duplicate_pr_count": 0,
                         "zero_comment_approval_rate": 0.5,
                         "fast_uncommented_approval_rate": 0.25,
@@ -205,7 +205,7 @@ def test_v01_and_v02_load_and_normalize(tmp_path):
     assert normalized_v1["lanes"]["yours_ip_hygiene"]["findings"] == []
     assert normalized_v1["lanes"]["oversight"]["window_days"] == 90
     assert normalized_v1["lanes"]["oversight"]["repo_overview"] == v01_receipt()["repo_overview"]
-    assert normalized_v1["lanes"]["oversight"]["tier_2_modules"] == v01_receipt()["tier_2_modules"]
+    assert normalized_v1["lanes"]["oversight"]["critical_path_modules"] == v01_receipt()["critical_path_modules"]
     assert normalized_v1["lanes"]["oversight"]["diligence_continuity"] is None
     assert normalized_v1["privacy_policy"]["source_code_persisted"] is False
     assert normalized_v1["privacy_policy"]["min_contributors_k"] == 3
@@ -294,12 +294,12 @@ def test_missing_path_unreadable_invalid_json_and_empty_directory_are_config_err
     "poison, secret, rule, path",
     [
         (
-            lambda d: d["lanes"]["oversight"]["tier_2_modules"][0].__setitem__(
+            lambda d: d["lanes"]["oversight"]["critical_path_modules"][0].__setitem__(
                 "module_path", "src/leak@example.com"
             ),
             "leak@example.com",
             "RULE_FORBIDDEN_EMAIL",
-            "$.lanes.oversight.tier_2_modules[0].module_path",
+            "$.lanes.oversight.critical_path_modules[0].module_path",
         ),
         (
             lambda d: d["lanes"]["safe_compliance"]["findings"][0].__setitem__(
@@ -322,20 +322,20 @@ def test_missing_path_unreadable_invalid_json_and_empty_directory_are_config_err
             "$.lanes.safe_compliance.findings[0].<unknown_key>",
         ),
         (
-            lambda d: d["lanes"]["oversight"]["tier_2_modules"][0].__setitem__(
-                "large_tier2_pr_count", 2
+            lambda d: d["lanes"]["oversight"]["critical_path_modules"][0].__setitem__(
+                "large_critical_path_pr_count", 2
             ),
             "=2",
             "RULE_SCHEMA_VALUE",
-            "$.lanes.oversight.tier_2_modules[0].large_tier2_pr_count",
+            "$.lanes.oversight.critical_path_modules[0].large_critical_path_pr_count",
         ),
         (
-            lambda d: d["lanes"]["oversight"]["tier_2_modules"][1].__setitem__(
+            lambda d: d["lanes"]["oversight"]["critical_path_modules"][1].__setitem__(
                 "zero_comment_approval_rate", 0.25
             ),
             "0.25",
             "RULE_SCHEMA_KEYS",
-            "$.lanes.oversight.tier_2_modules[1].zero_comment_approval_rate",
+            "$.lanes.oversight.critical_path_modules[1].zero_comment_approval_rate",
         ),
     ],
 )
@@ -358,7 +358,7 @@ def test_poisoned_receipts_are_refused_without_echoing_values(
 
 def test_poisoned_v01_receipt_is_refused_without_echoing_value(tmp_path):
     payload = v01_receipt()
-    payload["tier_2_modules"][0]["module_path"] = "services/alice@example.com"
+    payload["critical_path_modules"][0]["module_path"] = "services/alice@example.com"
     target = write_receipt(tmp_path, payload)
     with pytest.raises(ViewerLoadError) as caught:
         load_bundle([target])

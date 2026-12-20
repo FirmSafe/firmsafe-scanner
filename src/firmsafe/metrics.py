@@ -281,7 +281,7 @@ def compute_module_reports(
     *,
     metrics_end: datetime | None = None,
 ) -> list[ModuleReport]:
-    """Build one ModuleReport per Tier-2 module (SPEC.md 4.7).
+    """Build one ModuleReport per critical code path module (SPEC.md 4.7).
 
     ``records`` are merged pull requests from the contributor window
     (``merged_at >= privacy_cutoff``). Contributor counting (k) uses the
@@ -320,7 +320,7 @@ def compute_module_reports(
             )
             continue
 
-        # Rule 2: minimum sample of large Tier-2 pull requests in the scan window.
+        # Rule 2: minimum sample of large critical code path pull requests in the scan window.
         candidates = [
             (pr, files)
             for pr, files in touched[module]
@@ -356,7 +356,7 @@ def compute_module_reports(
             ModuleReport(
                 module_path=module,
                 status="REPORTED",
-                large_tier2_pr_count=count,
+                large_critical_path_pr_count=count,
                 folded_duplicate_pr_count=folded_count,
                 zero_comment_approval_rate=zero_rate,
                 fast_uncommented_approval_rate=fast_rate,
@@ -444,7 +444,7 @@ def compute_diligence_continuity(
             unowned += 1
     return {
         "single_maintainer_module_count": single_maintainer,
-        "unowned_tier2_module_count": unowned,
+        "unowned_critical_path_module_count": unowned,
         "modules_by_concentration_bucket": buckets,
     }
 

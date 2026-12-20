@@ -222,12 +222,12 @@
     fail(RULE_SCHEMA_TYPE, path);
   }
 
-  const ROOT_KEYS = new Set(["schema_version", "generated_at_utc", "window_days", "policy_mode", "privacy_policy", "repo_overview", "tier_2_modules"]);
+  const ROOT_KEYS = new Set(["schema_version", "generated_at_utc", "window_days", "policy_mode", "privacy_policy", "repo_overview", "critical_path_modules"]);
   const PRIVACY_POLICY_KEYS = new Set(["min_contributors_k", "min_large_prs_n", "contributor_window_days"]);
-  const REPO_OVERVIEW_KEYS = new Set(["total_merged_prs_analyzed", "bots_and_excluded_prs_skipped", "tier_2_merged_prs", "tier_2_pr_share_pct"]);
+  const REPO_OVERVIEW_KEYS = new Set(["total_merged_prs_analyzed", "bots_and_excluded_prs_skipped", "critical_path_merged_prs", "critical_path_pr_share_pct"]);
   const MODULE_BASES = new Set(["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"]);
   const SUPPRESSED_MODULE_KEYS = new Set(["module_path", "status", "basis"]);
-  const REPORTED_MODULE_KEYS = new Set(["module_path", "status", "basis", "large_tier2_pr_count", "folded_duplicate_pr_count", "zero_comment_approval_rate", "fast_uncommented_approval_rate", "median_last_push_to_approval_min", "post_first_review_commit_ratio", "risk_flag"]);
+  const REPORTED_MODULE_KEYS = new Set(["module_path", "status", "basis", "large_critical_path_pr_count", "folded_duplicate_pr_count", "zero_comment_approval_rate", "fast_uncommented_approval_rate", "median_last_push_to_approval_min", "post_first_review_commit_ratio", "risk_flag"]);
   const ANY_MODULE_KEYS = new Set([...SUPPRESSED_MODULE_KEYS, ...REPORTED_MODULE_KEYS]);
   const RISK_FLAGS = new Set(["HIGH_REVIEW_COMPRESSION", "MODERATE_REVIEW_COMPRESSION", "HEALTHY_OVERSIGHT"]);
   const SEVERITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
@@ -250,7 +250,7 @@
     [RULE_FORBIDDEN_DIFF_OR_CODE, DEFINITION_CODE_PATTERN]
   ];
   const PLACEHOLDER_PATTERN = /\{([A-Za-z0-9_.-]{1,64})\}/g;
-  const MODULE_PARENT_PATTERN = /^\$\.tier_2_modules\[\p{Nd}+\]$/u;
+  const MODULE_PARENT_PATTERN = /^\$\.critical_path_modules\[\p{Nd}+\]$/u;
   const V2_ROOT_KEYS = new Set(["schema_version", "generated_at_utc", "scanner_version", "vcs_provider", "run_type", "mode", "policy_mode", "policy_sha256", "frameworks_active", "privacy_policy", "lanes"]);
   const V2_PRIVACY_POLICY_KEYS = new Set(["source_code_persisted", "llm_egress_target", "min_contributors_k", "min_large_prs_n", "contributor_window_days"]);
   const V2_LANES_KEYS = new Set(["safe_compliance", "yours_ip_hygiene", "oversight"]);
@@ -260,11 +260,11 @@
   const V2_YOURS_KEYS = new Set(["status", "manifests_scanned", "sbom_used", "finding_counts", "findings"]);
   const V2_YOURS_COUNT_KEYS = new Set(["COPYLEFT_DENY", "COPYLEFT_WARN", "UNKNOWN_LICENSE", "SOURCE_MAP"]);
   const V2_YOURS_FINDING_KEYS = new Set(["rule_id", "severity", "manifest_path", "package_name", "package_version", "spdx_id", "deal_consequence_tag"]);
-  const V2_OVERSIGHT_KEYS = new Set(["status", "window_days", "repo_overview", "tier_2_modules", "diligence_continuity"]);
+  const V2_OVERSIGHT_KEYS = new Set(["status", "window_days", "repo_overview", "critical_path_modules", "diligence_continuity"]);
   const V2_REPORTED_MODULE_KEYS = new Set([...REPORTED_MODULE_KEYS, "drift_delta", "concentration_risk"]);
   const V2_ANY_MODULE_KEYS = new Set([...SUPPRESSED_MODULE_KEYS, ...V2_REPORTED_MODULE_KEYS]);
   const V2_DRIFT_KEYS = new Set(["zero_comment_approval_rate_delta", "median_approval_min_delta", "direction"]);
-  const V2_CONTINUITY_KEYS = new Set(["single_maintainer_module_count", "unowned_tier2_module_count", "modules_by_concentration_bucket"]);
+  const V2_CONTINUITY_KEYS = new Set(["single_maintainer_module_count", "unowned_critical_path_module_count", "modules_by_concentration_bucket"]);
   const V2_BUCKET_KEYS = new Set(["under_50_pct", "50_to_79_pct", "80_pct_or_more"]);
   const V2_FRAMEWORKS = new Set(["ISO_27001_2022", "SOC_2", "GDPR", "DORA", "EU_AI_ACT"]);
   const V2_SAFE_STATUSES = new Set(["COMPLETED", "NO_CONTROL_SIGNALS", "DISABLED", "NO_PROVIDER", "FAILED"]);
@@ -275,7 +275,7 @@
   const V2_SCANNER_VERSION_PATTERN = /^\p{Nd}+\.\p{Nd}+\.\p{Nd}+$/u;
   const V2_SHA256_PATTERN = /^[0-9a-f]{64}$/u;
   const V2_SCOPED_PACKAGE_PATTERN = /^@[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-  const V2_MODULE_PARENT_PATTERN = /^\$\.lanes\.oversight\.tier_2_modules\[\p{Nd}+\]$/u;
+  const V2_MODULE_PARENT_PATTERN = /^\$\.lanes\.oversight\.critical_path_modules\[\p{Nd}+\]$/u;
   const V2_SAFE_FINDING_PARENT_PATTERN = /^\$\.lanes\.safe_compliance\.findings\[\p{Nd}+\]$/u;
   const V2_YOURS_FINDING_PARENT_PATTERN = /^\$\.lanes\.yours_ip_hygiene\.findings\[\p{Nd}+\]$/u;
   const V2_FORBIDDEN_RULES = [
@@ -529,14 +529,14 @@
   }
 
   const CHILD_KEYS_V1 = new Map([
-    [ROOT_KEYS, { privacy_policy: PRIVACY_POLICY_KEYS, repo_overview: REPO_OVERVIEW_KEYS, tier_2_modules: ANY_MODULE_KEYS }]
+    [ROOT_KEYS, { privacy_policy: PRIVACY_POLICY_KEYS, repo_overview: REPO_OVERVIEW_KEYS, critical_path_modules: ANY_MODULE_KEYS }]
   ]);
   const CHILD_KEYS_V2 = new Map([
     [V2_ROOT_KEYS, { privacy_policy: V2_PRIVACY_POLICY_KEYS, lanes: V2_LANES_KEYS }],
     [V2_LANES_KEYS, { safe_compliance: V2_SAFE_KEYS, yours_ip_hygiene: V2_YOURS_KEYS, oversight: V2_OVERSIGHT_KEYS }],
     [V2_SAFE_KEYS, { finding_counts: V2_SAFE_COUNT_KEYS, findings: V2_SAFE_FINDING_KEYS }],
     [V2_YOURS_KEYS, { finding_counts: V2_YOURS_COUNT_KEYS, findings: V2_YOURS_FINDING_KEYS }],
-    [V2_OVERSIGHT_KEYS, { repo_overview: REPO_OVERVIEW_KEYS, tier_2_modules: V2_ANY_MODULE_KEYS, diligence_continuity: V2_CONTINUITY_KEYS }],
+    [V2_OVERSIGHT_KEYS, { repo_overview: REPO_OVERVIEW_KEYS, critical_path_modules: V2_ANY_MODULE_KEYS, diligence_continuity: V2_CONTINUITY_KEYS }],
     [V2_ANY_MODULE_KEYS, { drift_delta: V2_DRIFT_KEYS }],
     [V2_CONTINUITY_KEYS, { modules_by_concentration_bucket: V2_BUCKET_KEYS }]
   ]);
@@ -727,11 +727,11 @@
   const OVERVIEW_SCHEMA = specObject(REPO_OVERVIEW_KEYS, REPO_OVERVIEW_KEYS, [
     ["total_merged_prs_analyzed", specInt(0)],
     ["bots_and_excluded_prs_skipped", specInt(0)],
-    ["tier_2_merged_prs", specInt(0)],
-    ["tier_2_pr_share_pct", specNum(0, 100)]
+    ["critical_path_merged_prs", specInt(0)],
+    ["critical_path_pr_share_pct", specNum(0, 100)]
   ]);
   const REPORTED_MODULE_FIELDS = [
-    ["large_tier2_pr_count", specInt(3)],
+    ["large_critical_path_pr_count", specInt(3)],
     ["folded_duplicate_pr_count", specInt(0)],
     ["zero_comment_approval_rate", specNum(0, 1)],
     ["fast_uncommented_approval_rate", specNum(0, 1)],
@@ -785,7 +785,7 @@
   ], V2_DRIFT_KEYS);
   const CONTINUITY_SCHEMA = specObject(V2_CONTINUITY_KEYS, V2_CONTINUITY_KEYS, [
     ["single_maintainer_module_count", specInt(0)],
-    ["unowned_tier2_module_count", specInt(0)],
+    ["unowned_critical_path_module_count", specInt(0)],
     ["modules_by_concentration_bucket", specCounts(V2_BUCKET_KEYS)]
   ]);
   const V2_PRIVACY_SCHEMA = specObject(V2_PRIVACY_POLICY_KEYS, V2_PRIVACY_POLICY_KEYS, [
@@ -858,7 +858,7 @@
       ["policy_mode", specEnum(["explicit", "heuristic"])],
       ["privacy_policy", PRIVACY_SCHEMA],
       ["repo_overview", OVERVIEW_SCHEMA],
-      ["tier_2_modules", specList(checkModuleV1)]
+      ["critical_path_modules", specList(checkModuleV1)]
     ], "$", []);
   }
 
@@ -869,7 +869,7 @@
       ["status", specEnum(new Set(["COMPLETED", "DISABLED"]))],
       ["window_days", specInt(1, 366)],
       ["repo_overview", OVERVIEW_SCHEMA],
-      ["tier_2_modules", specList(checkModuleV2)],
+      ["critical_path_modules", specList(checkModuleV2)],
       ["diligence_continuity", (value, continuityPath, continuitySegments) => {
         if (mode === "internal") {
           if (value !== null) failValue(continuityPath);
@@ -978,7 +978,7 @@
       lanes: {
         safe_compliance: { status: NOT_IN_SCHEMA_V01, files_triaged: 0, files_evaluated_by_llm: 0, llm_calls_made: 0, finding_counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }, findings: [] },
         yours_ip_hygiene: { status: NOT_IN_SCHEMA_V01, manifests_scanned: 0, sbom_used: false, finding_counts: { COPYLEFT_DENY: 0, COPYLEFT_WARN: 0, UNKNOWN_LICENSE: 0, SOURCE_MAP: 0 }, findings: [] },
-        oversight: { status: "COMPLETED", window_days: parsed.window_days, repo_overview: deepCopy(parsed.repo_overview), tier_2_modules: deepCopy(parsed.tier_2_modules), diligence_continuity: null }
+        oversight: { status: "COMPLETED", window_days: parsed.window_days, repo_overview: deepCopy(parsed.repo_overview), critical_path_modules: deepCopy(parsed.critical_path_modules), diligence_continuity: null }
       }
     };
   }
@@ -994,7 +994,7 @@
       return deepCopy(parsed);
     }
     if (version !== SCHEMA_VERSION) throw new ViewerRuntimeError("LOAD_UNSUPPORTED_SCHEMA", "$.schema_version", "receipt schema version is not supported");
-    if (!hasAllKeys(parsed, ROOT_KEYS) || !hasAllKeys(parsed.privacy_policy, PRIVACY_POLICY_KEYS) || !hasAllKeys(parsed.repo_overview, REPO_OVERVIEW_KEYS) || !Array.isArray(parsed.tier_2_modules)) {
+    if (!hasAllKeys(parsed, ROOT_KEYS) || !hasAllKeys(parsed.privacy_policy, PRIVACY_POLICY_KEYS) || !hasAllKeys(parsed.repo_overview, REPO_OVERVIEW_KEYS) || !Array.isArray(parsed.critical_path_modules)) {
       throw new ViewerRuntimeError("LOAD_INCOMPLETE_RECEIPT", "$", "receipt is not a complete schema 0.1.0 receipt");
     }
     return normalizeV01ToV02(parsed);
@@ -1270,7 +1270,7 @@
     return lane && typeof lane === "object" ? lane : {};
   }
   function getOversightModules(receipt) {
-    const modules = getOversightLane(receipt).tier_2_modules;
+    const modules = getOversightLane(receipt).critical_path_modules;
     return Array.isArray(modules) ? modules : [];
   }
   function getReportedModules(receipt) {
@@ -1431,7 +1431,7 @@
     for (const moduleValue of getReportedModules(receipt)) {
       const rate = moduleValue[ratePropertyName];
       if (typeof rate === "number" && isFinite(rate)) {
-        const weight = typeof moduleValue.large_tier2_pr_count === "number" && moduleValue.large_tier2_pr_count > 0 ? moduleValue.large_tier2_pr_count : 1;
+        const weight = typeof moduleValue.large_critical_path_pr_count === "number" && moduleValue.large_critical_path_pr_count > 0 ? moduleValue.large_critical_path_pr_count : 1;
         total += rate * weight;
         totalWeight += weight;
       }
@@ -1563,11 +1563,11 @@
       yours.line("Manifests / SBOM", String(yoursLane.manifests_scanned) + " manifests · SBOM " + (yoursLane.sbom_used ? "Yes" : "No"), "value-mono");
     }
     yours.finish();
-    const oversight = card("03 Oversight · Depth", "Critical-Path Oversight", "weighted_zero_comment");
+    const oversight = card("03 Oversight · Depth", "Critical Code Path Oversight", "weighted_zero_comment");
     const drift = getNetDriftDelta(receipt);
     oversight.line("Zero-comment approval", formatPercent(weightedModuleRate(receipt, "zero_comment_approval_rate")), "value-mono");
     oversight.line("Fast uncommented", formatPercent(weightedModuleRate(receipt, "fast_uncommented_approval_rate")), "value-mono");
-    oversight.line("Modules", getReportedModules(receipt).length + " reported · " + getSuppressedModules(receipt).length + " suppressed" + (getOversightModules(receipt).length ? "" : " · no Tier-2 modules"), "value-mono");
+    oversight.line("Modules", getReportedModules(receipt).length + " reported · " + getSuppressedModules(receipt).length + " suppressed" + (getOversightModules(receipt).length ? "" : " · no critical code path modules"), "value-mono");
     oversight.line("Net drift", drift ? formatSignedPercent(drift.delta) + " " + drift.direction : "no drift delta", drift && drift.direction === "DEGRADING" ? "value-danger" : drift ? "value-good" : "");
     oversight.finish();
     const efficiency = card("04 Triage & Cost", "Local-Runner Efficiency & Privacy", "llm_calls");
@@ -1767,8 +1767,8 @@
     const rowHeight = 54;
     const chartTop = 52;
     const chartHeight = chartTop + modules.length * rowHeight + 14;
-    const chart = ui.svg(null, "svg", { viewBox: "0 0 760 " + chartHeight, width: "100%", height: String(chartHeight), class: "viewer-chart review-depth-chart", role: "img", "aria-label": "Critical-Path Review Depth by Module" });
-    ui.svg(chart, "title", {}, "Critical-Path Review Depth by Module");
+    const chart = ui.svg(null, "svg", { viewBox: "0 0 760 " + chartHeight, width: "100%", height: String(chartHeight), class: "viewer-chart review-depth-chart", role: "img", "aria-label": "Critical Code Path Review Depth by Module" });
+    ui.svg(chart, "title", {}, "Critical Code Path Review Depth by Module");
     for (const tick of [{ value: 0, label: "0%" }, { value: 0.5, label: "50%" }, { value: 1, label: "100%" }]) {
       const x = chartLeft + tick.value * barWidth;
       ui.svg(chart, "line", { x1: x, y1: chartTop - 8, x2: x, y2: chartTop + modules.length * rowHeight, stroke: "#E2DFD7", "stroke-width": 1, class: "svg-grid-line" });
@@ -1785,7 +1785,7 @@
       rect(rowY + 22, barWidth, 5, "#E2DFD7", "svg-bar-track");
       rect(rowY + 22, clampRate(moduleValue.post_first_review_commit_ratio) * barWidth, 5, "#0F4C81", "svg-secondary-bar");
       const median = moduleValue.median_last_push_to_approval_min === null || moduleValue.median_last_push_to_approval_min === undefined ? "n/a" : String(moduleValue.median_last_push_to_approval_min);
-      ui.svg(chart, "text", { x: chartLeft, y: rowY + 42, class: "svg-caption-label" }, "Zero-comment " + formatPercent(moduleValue.zero_comment_approval_rate) + " · Fast " + formatPercent(moduleValue.fast_uncommented_approval_rate) + " · Post-review commits " + formatPercent(moduleValue.post_first_review_commit_ratio) + " · Median push-to-approval " + median + " min · " + String(moduleValue.large_tier2_pr_count) + " large PRs");
+      ui.svg(chart, "text", { x: chartLeft, y: rowY + 42, class: "svg-caption-label" }, "Zero-comment " + formatPercent(moduleValue.zero_comment_approval_rate) + " · Fast " + formatPercent(moduleValue.fast_uncommented_approval_rate) + " · Post-review commits " + formatPercent(moduleValue.post_first_review_commit_ratio) + " · Median push-to-approval " + median + " min · " + String(moduleValue.large_critical_path_pr_count) + " large PRs");
     });
     const referenceLines = benchmarkReferenceLines(bundle);
     const bottom = chartTop + modules.length * rowHeight - 4;
@@ -1823,7 +1823,7 @@
     const continuity = getOversightLane(receipt).diligence_continuity;
     if (normalized.mode === "diligence" && continuity && typeof continuity === "object" && !Array.isArray(continuity)) {
       const grid = ui.div(panel, "stat-grid");
-      for (const stat of [["Single-Maintainer Tier-2 Modules", continuity.single_maintainer_module_count], ["Unowned Tier-2 Modules lacking CODEOWNERS", continuity.unowned_tier2_module_count]]) {
+      for (const stat of [["Single-Maintainer Critical Code Path Modules", continuity.single_maintainer_module_count], ["Unowned Critical Code Path Modules lacking CODEOWNERS", continuity.unowned_critical_path_module_count]]) {
         const card = ui.div(grid, "stat-card");
         ui.div(card, "stat-label", stat[0]);
         ui.div(card, "stat-value", String(stat[1]));
@@ -1854,10 +1854,10 @@
     const panel = ui.make("section", "tab-panel review-depth-panel");
     ui.h2(panel, "section-heading", "Review-Depth Compression & Continuity");
     const chartBlock = ui.section(panel, "chart-block");
-    ui.h3(chartBlock, "section-subheading", "Critical-Path Review Depth by Module");
+    ui.h3(chartBlock, "section-subheading", "Critical Code Path Review Depth by Module");
     const modules = reviewDepthModel(receipt);
     if (!modules.length) {
-      ui.p(chartBlock, "section-note", "No reported Tier-2 modules.");
+      ui.p(chartBlock, "section-note", "No reported critical code path modules.");
     } else {
       chartBlock.appendChild(buildReviewDepthChart(documentRef, receipt, state.bundle || {}));
       const driftPills = ui.div(chartBlock, "drift-pills");
@@ -1997,8 +1997,8 @@
       }
     }
     const oversight = lanes.oversight;
-    if (oversight && Array.isArray(oversight.tier_2_modules)) {
-      for (const moduleValue of oversight.tier_2_modules) {
+    if (oversight && Array.isArray(oversight.critical_path_modules)) {
+      for (const moduleValue of oversight.critical_path_modules) {
         if (moduleValue && moduleValue.status === "REPORTED" && typeof moduleValue.module_path === "string") items.push({ lane: "oversight", key: [moduleValue.module_path, String(moduleValue.risk_flag || "")].join("|"), label: moduleValue.module_path + " · " + String(moduleValue.risk_flag || ""), detail: "Basis: " + String(moduleValue.basis || "") });
       }
     }
@@ -2150,7 +2150,7 @@
       ["Full SHA-256 Receipt String", receipt.sha256 || ""],
       ["Mode", String(normalized.mode || "internal")],
       ["Active Frameworks", getActiveFrameworks(receipt).length ? getActiveFrameworks(receipt).map(getFrameworkLabel).join(", ") : "None recorded"],
-      ["Privacy Floors", "k >= " + String(policy.min_contributors_k) + " contributors · N >= " + String(policy.min_large_prs_n) + " large Tier-2 PRs"]
+      ["Privacy Floors", "k >= " + String(policy.min_contributors_k) + " contributors · N >= " + String(policy.min_large_prs_n) + " large critical code path PRs"]
     ]) {
       ui.dt(coverMeta, "print-meta-term", row[0]);
       ui.dd(coverMeta, "print-meta-value", row[1]);
@@ -2249,7 +2249,7 @@
       ui.h4(runs, "diligence-title", "Runs Without You");
       const continuity = getOversightLane(receipt).diligence_continuity;
       if (normalized.mode === "diligence" && continuity && typeof continuity === "object") {
-        ui.p(runs, "summary-text", "Single-maintainer Tier-2 modules: " + continuity.single_maintainer_module_count + " · Unowned Tier-2 modules lacking CODEOWNERS: " + continuity.unowned_tier2_module_count + ".");
+        ui.p(runs, "summary-text", "Single-maintainer critical code path modules: " + continuity.single_maintainer_module_count + " · Unowned critical code path modules lacking CODEOWNERS: " + continuity.unowned_critical_path_module_count + ".");
       } else {
         ui.p(runs, "section-note", "Individual and small-team concentration counts are suppressed in internal Works-Council mode. Unlock with CLI flag:");
         ui.code(runs, "code-flag", "--mode diligence --authorize-diligence-export");
@@ -2443,7 +2443,7 @@
         rows.push([timestamp, sha256, "yours", finding.severity, finding.rule_id, "", finding.manifest_path, "", "", parts.join("; "), finding.deal_consequence_tag]);
       }
       const oversight = lanes.oversight;
-      if (oversight && Array.isArray(oversight.tier_2_modules)) for (const moduleValue of oversight.tier_2_modules) {
+      if (oversight && Array.isArray(oversight.critical_path_modules)) for (const moduleValue of oversight.critical_path_modules) {
         if (moduleValue && typeof moduleValue === "object") rows.push(moduleValue.status === "REPORTED" ? [timestamp, sha256, "oversight", moduleValue.risk_flag, "OVERSIGHT_REVIEW_DEPTH", "", moduleValue.module_path, "", "", oversightMetricSummary(moduleValue), ""] : [timestamp, sha256, "oversight", moduleValue.status, "SUPPRESSED", "", moduleValue.module_path, "", "", "", ""]);
       }
     }

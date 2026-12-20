@@ -41,12 +41,12 @@ ROOT_KEYS = frozenset(
         "policy_mode",
         "privacy_policy",
         "repo_overview",
-        "tier_2_modules",
+        "critical_path_modules",
     }
 )
 PRIVACY_POLICY_KEYS = frozenset({"min_contributors_k", "min_large_prs_n", "contributor_window_days"})
 REPO_OVERVIEW_KEYS = frozenset(
-    {"total_merged_prs_analyzed", "bots_and_excluded_prs_skipped", "tier_2_merged_prs", "tier_2_pr_share_pct"}
+    {"total_merged_prs_analyzed", "bots_and_excluded_prs_skipped", "critical_path_merged_prs", "critical_path_pr_share_pct"}
 )
 MODULE_BASES = frozenset({"COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"})
 SUPPRESSED_MODULE_KEYS = frozenset({"module_path", "status", "basis"})
@@ -55,7 +55,7 @@ REPORTED_MODULE_KEYS = frozenset(
         "module_path",
         "status",
         "basis",
-        "large_tier2_pr_count",
+        "large_critical_path_pr_count",
         "folded_duplicate_pr_count",
         "zero_comment_approval_rate",
         "fast_uncommented_approval_rate",
@@ -122,7 +122,7 @@ _FORBIDDEN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_.-]{1,64})\}")
 # The parent of a module_path value: a direct element of the modules array.
-_MODULE_PARENT_RE = re.compile(r"\$\.tier_2_modules\[\d+\]")
+_MODULE_PARENT_RE = re.compile(r"\$\.critical_path_modules\[\d+\]")
 # RULE_FORBIDDEN_DIFF_OR_CODE for a module path: every marker, without the bare brace.
 _MODULE_PATH_CODE_RE = re.compile(
     r"(?:@@ |^\+\+\+ |^--- |diff --git|\bdef\s+\w+\s*\(|\bfunction\s+\w*\s*\(|"
@@ -188,7 +188,7 @@ def _parse(data: bytes) -> object:
 _CHILD_KEYS: dict[tuple[frozenset[str], str], frozenset[str]] = {
     (ROOT_KEYS, "privacy_policy"): PRIVACY_POLICY_KEYS,
     (ROOT_KEYS, "repo_overview"): REPO_OVERVIEW_KEYS,
-    (ROOT_KEYS, "tier_2_modules"): ANY_MODULE_KEYS,
+    (ROOT_KEYS, "critical_path_modules"): ANY_MODULE_KEYS,
 }
 
 
@@ -317,7 +317,7 @@ def _check_module_path(value: object, path: str) -> None:
 
 
 def _check_module(module: object, index: int) -> None:
-    path = f"$.tier_2_modules[{index}]"
+    path = f"$.critical_path_modules[{index}]"
     obj = _expect_dict(module, path)
     if "status" not in obj:
         raise VerificationFailure(RULE_SCHEMA_KEYS, f"{path}.status")
@@ -340,7 +340,7 @@ def _check_module(module: object, index: int) -> None:
     if allowed is SUPPRESSED_MODULE_KEYS:
         return
 
-    _expect_int(obj["large_tier2_pr_count"], f"{path}.large_tier2_pr_count", minimum=3)
+    _expect_int(obj["large_critical_path_pr_count"], f"{path}.large_critical_path_pr_count", minimum=3)
     _expect_int(obj["folded_duplicate_pr_count"], f"{path}.folded_duplicate_pr_count", minimum=0)
     _expect_number(obj["zero_comment_approval_rate"], f"{path}.zero_comment_approval_rate", 0.0, 1.0)
     _expect_number(obj["fast_uncommented_approval_rate"], f"{path}.fast_uncommented_approval_rate", 0.0, 1.0)
@@ -379,14 +379,14 @@ def _check_structure(data: object) -> None:
     _expect_keys(overview, REPO_OVERVIEW_KEYS, "$.repo_overview")
     _expect_int(overview["total_merged_prs_analyzed"], "$.repo_overview.total_merged_prs_analyzed", minimum=0)
     _expect_int(overview["bots_and_excluded_prs_skipped"], "$.repo_overview.bots_and_excluded_prs_skipped", minimum=0)
-    _expect_int(overview["tier_2_merged_prs"], "$.repo_overview.tier_2_merged_prs", minimum=0)
+    _expect_int(overview["critical_path_merged_prs"], "$.repo_overview.critical_path_merged_prs", minimum=0)
 
-    share = overview["tier_2_pr_share_pct"]
-    _expect_number(share, "$.repo_overview.tier_2_pr_share_pct", 0.0, 100.0)
+    share = overview["critical_path_pr_share_pct"]
+    _expect_number(share, "$.repo_overview.critical_path_pr_share_pct", 0.0, 100.0)
 
-    modules = root["tier_2_modules"]
+    modules = root["critical_path_modules"]
     if not isinstance(modules, list):
-        raise VerificationFailure(RULE_SCHEMA_TYPE, "$.tier_2_modules")
+        raise VerificationFailure(RULE_SCHEMA_TYPE, "$.critical_path_modules")
     for index, module in enumerate(modules):
         _check_module(module, index)
 
@@ -461,7 +461,7 @@ V2_YOURS_FINDING_KEYS = frozenset(
     }
 )
 V2_OVERSIGHT_KEYS = frozenset(
-    {"status", "window_days", "repo_overview", "tier_2_modules", "diligence_continuity"}
+    {"status", "window_days", "repo_overview", "critical_path_modules", "diligence_continuity"}
 )
 V2_SUPPRESSED_MODULE_KEYS = frozenset({"module_path", "status", "basis"})
 V2_REPORTED_MODULE_REQUIRED = frozenset(
@@ -469,7 +469,7 @@ V2_REPORTED_MODULE_REQUIRED = frozenset(
         "module_path",
         "status",
         "basis",
-        "large_tier2_pr_count",
+        "large_critical_path_pr_count",
         "folded_duplicate_pr_count",
         "zero_comment_approval_rate",
         "fast_uncommented_approval_rate",
@@ -488,7 +488,7 @@ V2_DRIFT_KEYS = frozenset(
 V2_CONTINUITY_KEYS = frozenset(
     {
         "single_maintainer_module_count",
-        "unowned_tier2_module_count",
+        "unowned_critical_path_module_count",
         "modules_by_concentration_bucket",
     }
 )
@@ -525,7 +525,7 @@ V2_FORBIDDEN_KEYS = frozenset(
 V2_SCANNER_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 V2_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 V2_SCOPED_PACKAGE_PATTERN = re.compile(r"^@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-V2_MODULE_PARENT_RE = re.compile(r"\$\.lanes\.oversight\.tier_2_modules\[\d+\]")
+V2_MODULE_PARENT_RE = re.compile(r"\$\.lanes\.oversight\.critical_path_modules\[\d+\]")
 V2_SAFE_FINDING_PARENT_RE = re.compile(r"\$\.lanes\.safe_compliance\.findings\[\d+\]")
 V2_YOURS_FINDING_PARENT_RE = re.compile(r"\$\.lanes\.yours_ip_hygiene\.findings\[\d+\]")
 
@@ -561,7 +561,7 @@ _CHILD_KEYS_V2: dict[tuple[frozenset[str], str], frozenset[str]] = {
     (V2_YOURS_KEYS, "finding_counts"): V2_YOURS_COUNT_KEYS,
     (V2_YOURS_KEYS, "findings"): V2_YOURS_FINDING_KEYS,
     (V2_OVERSIGHT_KEYS, "repo_overview"): REPO_OVERVIEW_KEYS,
-    (V2_OVERSIGHT_KEYS, "tier_2_modules"): V2_ANY_MODULE_KEYS,
+    (V2_OVERSIGHT_KEYS, "critical_path_modules"): V2_ANY_MODULE_KEYS,
     (V2_OVERSIGHT_KEYS, "diligence_continuity"): V2_CONTINUITY_KEYS,
     (V2_ANY_MODULE_KEYS, "drift_delta"): V2_DRIFT_KEYS,
     (V2_CONTINUITY_KEYS, "modules_by_concentration_bucket"): V2_BUCKET_KEYS,
@@ -799,7 +799,7 @@ def _check_v2_yours(data: object, path: str) -> None:
 
 
 def _check_v2_module(module: object, index: int) -> None:
-    path = f"$.lanes.oversight.tier_2_modules[{index}]"
+    path = f"$.lanes.oversight.critical_path_modules[{index}]"
     obj = _expect_dict(module, path)
     if "status" not in obj:
         raise VerificationFailure(RULE_SCHEMA_KEYS, f"{path}.status")
@@ -820,7 +820,7 @@ def _check_v2_module(module: object, index: int) -> None:
         raise VerificationFailure(RULE_SCHEMA_VALUE, f"{path}.basis")
     if status != "REPORTED":
         return
-    _expect_int(obj["large_tier2_pr_count"], f"{path}.large_tier2_pr_count", minimum=3)
+    _expect_int(obj["large_critical_path_pr_count"], f"{path}.large_critical_path_pr_count", minimum=3)
     _expect_int(obj["folded_duplicate_pr_count"], f"{path}.folded_duplicate_pr_count", minimum=0)
     _expect_number(obj["zero_comment_approval_rate"], f"{path}.zero_comment_approval_rate", 0.0, 1.0)
     _expect_number(obj["fast_uncommented_approval_rate"], f"{path}.fast_uncommented_approval_rate", 0.0, 1.0)
@@ -860,7 +860,7 @@ def _check_v2_continuity(data: object, path: str) -> None:
     obj = _expect_dict(data, path)
     _expect_keys(obj, V2_CONTINUITY_KEYS, path)
     _expect_int(obj["single_maintainer_module_count"], f"{path}.single_maintainer_module_count", minimum=0)
-    _expect_int(obj["unowned_tier2_module_count"], f"{path}.unowned_tier2_module_count", minimum=0)
+    _expect_int(obj["unowned_critical_path_module_count"], f"{path}.unowned_critical_path_module_count", minimum=0)
     buckets = _expect_dict(obj["modules_by_concentration_bucket"], f"{path}.modules_by_concentration_bucket")
     _expect_keys(buckets, V2_BUCKET_KEYS, f"{path}.modules_by_concentration_bucket")
     for key in sorted(V2_BUCKET_KEYS):
@@ -922,11 +922,11 @@ def _check_structure_v2(data: object) -> None:
     _expect_keys(overview, REPO_OVERVIEW_KEYS, "$.lanes.oversight.repo_overview")
     _expect_int(overview["total_merged_prs_analyzed"], "$.lanes.oversight.repo_overview.total_merged_prs_analyzed", minimum=0)
     _expect_int(overview["bots_and_excluded_prs_skipped"], "$.lanes.oversight.repo_overview.bots_and_excluded_prs_skipped", minimum=0)
-    _expect_int(overview["tier_2_merged_prs"], "$.lanes.oversight.repo_overview.tier_2_merged_prs", minimum=0)
-    _expect_number(overview["tier_2_pr_share_pct"], "$.lanes.oversight.repo_overview.tier_2_pr_share_pct", 0.0, 100.0)
-    modules = oversight["tier_2_modules"]
+    _expect_int(overview["critical_path_merged_prs"], "$.lanes.oversight.repo_overview.critical_path_merged_prs", minimum=0)
+    _expect_number(overview["critical_path_pr_share_pct"], "$.lanes.oversight.repo_overview.critical_path_pr_share_pct", 0.0, 100.0)
+    modules = oversight["critical_path_modules"]
     if not isinstance(modules, list):
-        raise VerificationFailure(RULE_SCHEMA_TYPE, "$.lanes.oversight.tier_2_modules")
+        raise VerificationFailure(RULE_SCHEMA_TYPE, "$.lanes.oversight.critical_path_modules")
     for index, module in enumerate(modules):
         _check_v2_module(module, index)
     continuity = oversight["diligence_continuity"]

@@ -110,7 +110,7 @@ class ScanResult:
     records: tuple[PullRequestRecord, ...]
     total_merged_prs_analyzed: int
     bots_and_excluded_prs_skipped: int
-    tier_2_merged_prs: int
+    critical_path_merged_prs: int
     scanned_at: datetime
     metrics_cutoff: datetime
     privacy_cutoff: datetime
@@ -120,12 +120,12 @@ class ScanResult:
     @property
     def repo_overview(self) -> dict[str, int | float]:
         total = self.total_merged_prs_analyzed
-        share = round(100.0 * self.tier_2_merged_prs / total, 1) if total else 0.0
+        share = round(100.0 * self.critical_path_merged_prs / total, 1) if total else 0.0
         return {
             "total_merged_prs_analyzed": total,
             "bots_and_excluded_prs_skipped": self.bots_and_excluded_prs_skipped,
-            "tier_2_merged_prs": self.tier_2_merged_prs,
-            "tier_2_pr_share_pct": share,
+            "critical_path_merged_prs": self.critical_path_merged_prs,
+            "critical_path_pr_share_pct": share,
         }
 
 
@@ -186,7 +186,7 @@ def long_scan_warning(
     """The warning for a scan that may not fit its limits, or None when it fits.
 
     After the listing, every pull request still needs its files fetched, which
-    takes one request. A pull request that then turns out to touch Tier 2
+    takes one request. A pull request that then turns out to touch critical code paths
     files needs up to four more: reviews, inline review comments, the comments
     of its conversation and its commits. That is known only once its files
     are read, so the scan needs at least the lower and at most the upper
@@ -823,7 +823,7 @@ class GitHubClient:
             pseudonymizer = EphemeralPseudonymizer()
             records: list[PullRequestRecord] = []
             analyzed = 0
-            tier_two = 0
+            critical_path_prs = 0
             window: list[_ListedPullRequest] = []
             skipped = 0
             listing_page = 1
@@ -837,7 +837,7 @@ class GitHubClient:
             analyzed = saved.analyzed
             # Recompute what the stored records determine instead of trusting
             # the checkpoint count, even after validation.
-            tier_two = sum(
+            critical_path_prs = sum(
                 1 for record in records if record.merged_at >= metrics_cutoff
             )
             skipped = saved.skipped
@@ -911,7 +911,7 @@ class GitHubClient:
                 ),
                 records=tuple(records),
                 analyzed=analyzed,
-                tier_two=tier_two,
+                critical_path_prs=critical_path_prs,
                 skipped=skipped,
                 key=pseudonymizer.checkpoint_key(),
             )
@@ -972,7 +972,7 @@ class GitHubClient:
                     # A warning that cannot be shown must not stop the scan.
                     pass
 
-        # Step 1c: fetch the files of each pull request and, for a Tier-2 one,
+        # Step 1c: fetch the files of each pull request and, for one touching critical code paths,
         # its reviews, both kinds of comments and its commits.
         for index, item in enumerate(window):
             try:
@@ -984,7 +984,7 @@ class GitHubClient:
                     continue
                 modules = group_files_by_module(kept, policy)
                 if not modules:
-                    # Fast skip: no Tier-2 file, so reviews, comments and commits are not fetched.
+                    # Fast skip: no critical code path file, so reviews, comments and commits are not fetched.
                     if item.in_metrics_window:
                         analyzed += 1
                     continue
@@ -1014,7 +1014,7 @@ class GitHubClient:
                 )
                 if item.in_metrics_window:
                     analyzed += 1
-                    tier_two += 1
+                    critical_path_prs += 1
             except ApiBudgetError:
                 if checkpoint_file is not None:
                     save_progress(
@@ -1030,7 +1030,7 @@ class GitHubClient:
             records=tuple(records),
             total_merged_prs_analyzed=analyzed,
             bots_and_excluded_prs_skipped=skipped,
-            tier_2_merged_prs=tier_two,
+            critical_path_merged_prs=critical_path_prs,
             scanned_at=moment,
             metrics_cutoff=metrics_cutoff,
             privacy_cutoff=privacy_cutoff,

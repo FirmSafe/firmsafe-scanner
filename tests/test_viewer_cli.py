@@ -34,7 +34,7 @@ def _write_receipt_file(tmp_path: Path, name: str, raw: bytes) -> Path:
 def _write_all_suppressed(tmp_path: Path, name: str = "suppressed.json") -> Path:
     document = copy.deepcopy(build_demo_receipts("fintech")[0])
     document["generated_at_utc"] = "2030-01-01T00:00:00Z"
-    document["lanes"]["oversight"]["tier_2_modules"] = [
+    document["lanes"]["oversight"]["critical_path_modules"] = [
         {
             "module_path": "src/tiny",
             "status": "SUPPRESSED_K_ANONYMITY",
@@ -52,7 +52,7 @@ def _write_all_suppressed(tmp_path: Path, name: str = "suppressed.json") -> Path
 
 def _write_poisoned(tmp_path: Path, name: str = "poisoned.json") -> Path:
     document = copy.deepcopy(build_demo_receipts("fintech")[0])
-    document["lanes"]["oversight"]["tier_2_modules"][0]["module_path"] = (
+    document["lanes"]["oversight"]["critical_path_modules"][0]["module_path"] = (
         "src/leak@example.com"
     )
     raw = (json.dumps(document, indent=2) + "\n").encode("utf-8")
@@ -252,7 +252,7 @@ def test_render_verification_failure_exits_two_without_output_or_value_echo(tmp_
     assert code == 2
     captured = capsys.readouterr()
     assert "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_EMAIL" in captured.err
-    assert "path=$.lanes.oversight.tier_2_modules[0].module_path" in captured.err
+    assert "path=$.lanes.oversight.critical_path_modules[0].module_path" in captured.err
     assert "leak@example.com" not in captured.out
     assert "leak@example.com" not in captured.err
     assert not output.exists()

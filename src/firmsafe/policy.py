@@ -1,7 +1,7 @@
 """COGNITIVE.md parser, glob decision table and canonical ``module_path``.
 
 This module is the only place that turns path patterns into matching rules
-and files into Tier-2 modules. It never sees file contents.
+and files into critical code path modules. It never sees file contents.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from firmsafe.models import (
     PrivacyConfig,
     SafeComplianceConfig,
     ThresholdsConfig,
-    TierRule,
+    CriticalPathRule,
     YoursIPHygieneConfig,
     higher_confidence_basis,
 )
@@ -51,7 +51,7 @@ V2_ROOT_KEYS: frozenset[str] = frozenset(
         "mode",
         "policy_owner",
         "org_profile",
-        "tier_2_paths",
+        "critical_paths",
         "exclusions",
         "oversight",
         "yours_ip_hygiene",
@@ -91,7 +91,7 @@ V2_SAFE_KEYS: frozenset[str] = frozenset(
 )
 SAFE_LANES: frozenset[str] = frozenset({"oversight", "yours", "safe"})
 
-DEFAULT_HEURISTIC_TIER2_PATTERNS: tuple[str, ...] = (
+DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS: tuple[str, ...] = (
     "**/*auth*/**",
     "**/*billing*/**",
     "**/*payment*/**",
@@ -228,10 +228,10 @@ def _has_wildcard(segment: str) -> bool:
     return "*" in segment or "?" in segment
 
 
-def make_tier_rule(
+def make_critical_path_rule(
     raw_pattern: str, basis: str = BASIS_COGNITIVE_MD, ignore_case: bool = False
-) -> TierRule:
-    """Build a TierRule with its static module prefix (SPEC.md 4.4C).
+) -> CriticalPathRule:
+    """Build a CriticalPathRule with its static module prefix (SPEC.md 4.4C).
 
     Only directory segments count toward the prefix, so a ``module_path`` is
     always a directory. The last segment of a pattern names a file and is
@@ -244,7 +244,7 @@ def make_tier_rule(
         if _has_wildcard(segment):
             break
         static.append(segment)
-    return TierRule(
+    return CriticalPathRule(
         raw_pattern=normalized,
         static_prefix="/".join(static) if static else None,
         regex=compile_glob(normalized, ignore_case),
@@ -273,7 +273,7 @@ def _last_directory_group_regex(raw_pattern: str, ignore_case: bool) -> tuple[re
     return re.compile(expression, KEYWORD_MATCH_FLAGS if ignore_case else 0), len(last)
 
 
-def _module_from_file(rule: TierRule, filename: str) -> str:
+def _module_from_file(rule: CriticalPathRule, filename: str) -> str:
     """Derive the module from the matched file when the pattern starts with a wildcard.
 
     With plain directory segments in the pattern, the module is the path up to
@@ -304,8 +304,8 @@ def _module_from_file(rule: TierRule, filename: str) -> str:
     return "/".join(directories) or ROOT_MODULE
 
 
-def assign_rule(filename: str, rules: tuple[TierRule, ...]) -> TierRule | None:
-    """Return the first rule that matches a file, or None when the file is not Tier-2."""
+def assign_rule(filename: str, rules: tuple[CriticalPathRule, ...]) -> CriticalPathRule | None:
+    """Return the first rule that matches a file, or None when it is not a critical code path."""
     try:
         path = _normalize(filename)
     except ValueError:
@@ -318,15 +318,15 @@ def assign_rule(filename: str, rules: tuple[TierRule, ...]) -> TierRule | None:
     return None
 
 
-def module_for_rule(rule: TierRule, filename: str) -> str:
+def module_for_rule(rule: CriticalPathRule, filename: str) -> str:
     """The module a matched file belongs to under ``rule`` (always a directory)."""
     if rule.static_prefix is not None:
         return rule.static_prefix
     return _module_from_file(rule, _normalize(filename))
 
 
-def assign_module(filename: str, rules: tuple[TierRule, ...]) -> str | None:
-    """Return the Tier-2 ``module_path`` for a file, or None when it is not Tier-2.
+def assign_module(filename: str, rules: tuple[CriticalPathRule, ...]) -> str | None:
+    """Return the critical code path ``module_path`` for a file, or None when it is not one.
 
     The first matching rule decides, so specific patterns must be listed
     before broad ones.
@@ -338,7 +338,7 @@ def assign_module(filename: str, rules: tuple[TierRule, ...]) -> str | None:
 
 
 def is_excluded(filename: str, exclusion_patterns: tuple[str, ...]) -> bool:
-    """True when a file matches an exclusion. Exclusions run before Tier-2 matching."""
+    """True when a file matches an exclusion. Exclusions run before critical code path matching."""
     try:
         path = _normalize(filename)
     except ValueError:
@@ -351,7 +351,7 @@ def is_excluded(filename: str, exclusion_patterns: tuple[str, ...]) -> bool:
 def group_files_by_module(
     files: tuple[FileStat, ...], policy: CognitivePolicy
 ) -> dict[str, tuple[FileStat, ...]]:
-    """Bucket a pull request's files into Tier-2 modules, applying exclusions first."""
+    """Bucket a pull request's files into critical code path modules, applying exclusions first."""
     return {
         module: items for module, (items, _basis) in group_files_with_basis(files, policy).items()
     }
@@ -371,7 +371,7 @@ def group_files_with_basis(
     for item in files:
         if is_excluded(item.filename, exclusions):
             continue
-        rule = assign_rule(item.filename, policy.tier_2_rules)
+        rule = assign_rule(item.filename, policy.critical_path_rules)
         if rule is None:
             continue
         module = module_for_rule(rule, item.filename)
@@ -384,7 +384,7 @@ def group_files_with_basis(
 
 # --- No-setup discovery (heuristic mode only) --------------------------------
 #
-# Three bases find Tier-2 paths without a COGNITIVE.md, in order of confidence:
+# Three bases find critical code paths without a COGNITIVE.md, in order of confidence:
 # what the repository declares (CODEOWNERS, branch rules), what its file tree
 # contains (workflows, Kubernetes and Helm folders, deployment files, migrations)
 # and folder keywords.
@@ -466,9 +466,9 @@ def _is_owner(token: str) -> bool:
 _TEAM_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
-def _rules_for_patterns(patterns, basis: str) -> tuple[TierRule, ...]:
+def _rules_for_patterns(patterns, basis: str) -> tuple[CriticalPathRule, ...]:
     """Build rules from raw patterns, silently skipping the ones firmsafe cannot express."""
-    rules: list[TierRule] = []
+    rules: list[CriticalPathRule] = []
     seen: set[str] = set()
     for pattern in patterns:
         if isinstance(pattern, str) and len(pattern) > MAX_DECLARED_PATH_CHARS:
@@ -478,7 +478,7 @@ def _rules_for_patterns(patterns, basis: str) -> tuple[TierRule, ...]:
             continue
         seen.add(candidate)
         try:
-            rules.append(make_tier_rule(candidate, basis))
+            rules.append(make_critical_path_rule(candidate, basis))
         except PolicyConfigError:
             continue
         if len(rules) >= MAX_DECLARED_RULES:
@@ -512,8 +512,8 @@ def codeowners_patterns(text: str) -> tuple[str, ...]:
     return tuple(patterns)
 
 
-def declared_rules_from_codeowners(text: str) -> tuple[TierRule, ...]:
-    """Tier-2 rules declared by a CODEOWNERS file."""
+def declared_rules_from_codeowners(text: str) -> tuple[CriticalPathRule, ...]:
+    """Critical code path rules declared by a CODEOWNERS file."""
     return _rules_for_patterns(codeowners_patterns(text), BASIS_CODEOWNERS)
 
 
@@ -540,8 +540,8 @@ def branch_rule_paths(rules: object) -> tuple[str, ...]:
     return tuple(paths)
 
 
-def declared_rules_from_branch_rules(rules: object) -> tuple[TierRule, ...]:
-    """Tier-2 rules declared by a branch rule that restricts file paths."""
+def declared_rules_from_branch_rules(rules: object) -> tuple[CriticalPathRule, ...]:
+    """Critical code path rules declared by a branch rule that restricts file paths."""
     return _rules_for_patterns(branch_rule_paths(rules), BASIS_BRANCH_RULE)
 
 
@@ -550,7 +550,7 @@ def _is_yaml(path: str) -> bool:
 
 
 def _is_infrastructure_file(path: str) -> bool:
-    """A deployment or infrastructure file that is Tier 2 by itself: container images, Terraform, single manifests."""
+    """A deployment or infrastructure file that is a critical code path by itself: container images, Terraform, single manifests."""
     name = path.rsplit("/", 1)[-1].lower()
     if _CONTAINER_FILE.match(name):
         return True
@@ -613,7 +613,7 @@ def _scan_tree(paths) -> tuple[set[str], Counter[str], list[str]] | None:
             files.append(path)
         elif _MIGRATION_FILE.match(name):
             migration_counts[directory] += 1
-    # The repository root is never a whole-folder rule: it would make every file Tier 2.
+    # The repository root is never a whole-folder rule: it would make every file a critical code path.
     folders.discard("")
     return folders, migration_counts, files
 
@@ -623,13 +623,13 @@ def _shallowest_first(items) -> list[str]:
 
 
 def structural_directories(paths) -> tuple[str, ...]:
-    """Folders that are Tier 2 as a whole: CI workflows, Kubernetes or Helm folders and migration folders.
+    """Folders that are critical code paths as a whole: CI workflows, Kubernetes or Helm folders and migration folders.
 
     ``paths`` are file paths from the repository tree. The repository root is
     the empty string. A Kubernetes or Helm folder is the folder that holds a
     manifest; a migration folder holds at least two versioned migration files.
     The repository root is never a whole-folder rule, because that would make
-    every file Tier 2. Nothing is guessed from folder names beyond the conventional Kubernetes
+    every file a critical code path. Nothing is guessed from folder names beyond the conventional Kubernetes
     and Helm locations. Shallowest folders come first.
     """
     scanned = _scan_tree(paths)
@@ -645,7 +645,7 @@ def structural_directories(paths) -> tuple[str, ...]:
 
 
 def structural_files(paths) -> tuple[str, ...]:
-    """Deployment and infrastructure files that are Tier 2 by themselves, not their folders."""
+    """Deployment and infrastructure files that are critical code paths by themselves, not their folders."""
     scanned = _scan_tree(paths)
     if scanned is None:
         return ()
@@ -653,14 +653,14 @@ def structural_files(paths) -> tuple[str, ...]:
     return tuple(sorted(set(files))[:MAX_STRUCTURAL_FILE_RULES])
 
 
-def structural_rules_from_tree(paths) -> tuple[TierRule, ...]:
-    """Tier-2 rules for what the file tree contains.
+def structural_rules_from_tree(paths) -> tuple[CriticalPathRule, ...]:
+    """Critical code path rules for what the file tree contains.
 
     Whole folders (CI workflows, Kubernetes or Helm folders, migration
     folders) become ``<folder>/**``; the repository root is never one. A Dockerfile, Compose file, Terraform
     file or single Kubernetes manifest becomes a rule for that one file, so
     it belongs to the module of the folder that contains it without making
-    the rest of that folder Tier 2. Deeper paths match first.
+    the rest of that folder a critical code path. Deeper paths match first.
     """
     # Whole folders and single files are matched together, deepest path first,
     # so a file inside a deeper folder wins over a whole-folder rule above it.
@@ -670,15 +670,15 @@ def structural_rules_from_tree(paths) -> tuple[TierRule, ...]:
     entries = [(d, "/**") for d in structural_directories(paths)] + [(f, "") for f in structural_files(paths)]
     # A folder sorts just below the files it directly holds, so a single file wins at equal depth.
     entries.sort(key=lambda entry: (-entry[0].count("/"), entry[0], entry[1]))
-    rules: list[TierRule] = []
+    rules: list[CriticalPathRule] = []
     for path, suffix in entries:
         if "*" in path or "?" in path or path == "":
             continue
-        rules.append(make_tier_rule(path + suffix, BASIS_FILE_TREE))
+        rules.append(make_critical_path_rule(path + suffix, BASIS_FILE_TREE))
     return tuple(rules)
 
 
-def _covers_a_fifth(rule: TierRule, paths, total: int, by_root: dict[str, list[str]], budget: list[int]) -> bool:
+def _covers_a_fifth(rule: CriticalPathRule, paths, total: int, by_root: dict[str, list[str]], budget: list[int]) -> bool:
     """True when the rule matches at least one fifth of the files.
 
     ``budget`` is a one-element list holding the remaining file comparisons.
@@ -709,7 +709,7 @@ class _OutOfBudget(Exception):
     """Raised when measuring declared paths would exceed the comparison budget."""
 
 
-def drop_broad_declared_rules(rules: tuple[TierRule, ...], tree_paths) -> tuple[TierRule, ...]:
+def drop_broad_declared_rules(rules: tuple[CriticalPathRule, ...], tree_paths) -> tuple[CriticalPathRule, ...]:
     """Drop declared paths that are ownership defaults rather than critical paths.
 
     A declared path that covers one fifth or more of the files in the file
@@ -728,7 +728,7 @@ def drop_broad_declared_rules(rules: tuple[TierRule, ...], tree_paths) -> tuple[
     for path in paths:
         by_root.setdefault(path.partition("/")[0], []).append(path)
     budget = [MAX_DECLARED_COMPARISONS]
-    kept: list[TierRule] = []
+    kept: list[CriticalPathRule] = []
     for rule in rules[:MAX_DECLARED_RULES]:
         try:
             broad = _covers_a_fifth(rule, paths, total, by_root, budget)
@@ -756,7 +756,7 @@ def discovered_policy(
     """
     if policy.policy_mode != "heuristic":
         return policy
-    declared: list[TierRule] = []
+    declared: list[CriticalPathRule] = []
     seen: set[str] = set()
     for text in codeowners_texts:
         for rule in declared_rules_from_codeowners(text):
@@ -771,9 +771,9 @@ def discovered_policy(
         return policy
     return dataclasses.replace(
         policy,
-        tier_2_rules=drop_broad_declared_rules(tuple(declared), tuple(tree_paths))
+        critical_path_rules=drop_broad_declared_rules(tuple(declared), tuple(tree_paths))
         + structural_rules_from_tree(tree_paths)
-        + tuple(policy.tier_2_rules),
+        + tuple(policy.critical_path_rules),
     )
 
 
@@ -892,7 +892,7 @@ def _positive_integer(value: Any, name: str, default: int) -> int:
 
 
 def heuristic_policy(window_days: int = DEFAULT_WINDOW_DAYS) -> CognitivePolicy:
-    """Built-in policy used by ``--heuristic-tiers`` when no COGNITIVE.md is loaded."""
+    """Built-in policy used by ``--heuristic-critical-paths`` when no COGNITIVE.md is loaded."""
     return CognitivePolicy(
         spec_version=SPEC_VERSION,
         policy_owner="firmsafe-heuristic",
@@ -900,7 +900,7 @@ def heuristic_policy(window_days: int = DEFAULT_WINDOW_DAYS) -> CognitivePolicy:
         policy_mode="heuristic",
         privacy=PrivacyConfig(),
         thresholds=ThresholdsConfig(),
-        tier_2_rules=tuple(make_tier_rule(p, BASIS_KEYWORD, ignore_case=True) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS),
+        critical_path_rules=tuple(make_critical_path_rule(p, BASIS_KEYWORD, ignore_case=True) for p in DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS),
         exclusions=ExclusionsConfig(
             bot_authors=(),
             generated_and_lockfiles=DEFAULT_GENERATED_AND_LOCKFILES,
@@ -970,7 +970,7 @@ def _parse_v2_safe(value: Any) -> SafeComplianceConfig:
         trigger_scope=(
             _string(raw.get("trigger_scope"), "safe_compliance.trigger_scope")
             if raw.get("trigger_scope") is not None
-            else "tier_2_and_signals"
+            else "critical_paths_and_signals"
         ),
         max_llm_files_per_pr=_positive_integer(
             raw.get("max_llm_files_per_pr"), "safe_compliance.max_llm_files_per_pr", 25
@@ -1007,9 +1007,9 @@ def _policy_from_v2_mapping(root: dict[str, Any], notes: str = "") -> CognitiveP
         if root.get("policy_owner") is not None
         else "unspecified"
     )
-    paths = _string_list(root.get("tier_2_paths"), "tier_2_paths", ())
+    paths = _string_list(root.get("critical_paths"), "critical_paths", ())
     if not paths:
-        raise PolicyConfigError("tier_2_paths is required and must not be empty")
+        raise PolicyConfigError("critical_paths is required and must not be empty")
     exclusions_raw = root.get("exclusions")
     if exclusions_raw is None:
         exclusions = ExclusionsConfig(
@@ -1058,7 +1058,7 @@ def _policy_from_v2_mapping(root: dict[str, Any], notes: str = "") -> CognitiveP
             large_pr_net_loc=oversight.large_pr_min_net_loc,
             fast_approval_minutes=oversight.fast_approval_max_min,
         ),
-        tier_2_rules=tuple(make_tier_rule(path) for path in paths),
+        critical_path_rules=tuple(make_critical_path_rule(path) for path in paths),
         exclusions=exclusions,
         schema_version=schema_version,
         mode=mode,
@@ -1086,15 +1086,11 @@ def policy_from_mapping(data: Any, notes: str = "") -> CognitivePolicy:
     try:
         privacy_raw = _mapping(root.get("privacy"), "privacy")
         thresholds_raw = _mapping(root.get("thresholds"), "thresholds")
-        tiers = _mapping(root.get("tiers"), "tiers")
-        tier_2 = _mapping(tiers.get("tier_2_critical"), "tiers.tier_2_critical")
         exclusions_raw = _mapping(root.get("exclusions"), "exclusions")
 
-        paths = _string_list(
-            tier_2.get("paths"), "tiers.tier_2_critical.paths", ()
-        )
+        paths = _string_list(root.get("critical_paths"), "critical_paths", ())
         if not paths:
-            raise PolicyConfigError("tiers.tier_2_critical.paths is required and must not be empty")
+            raise PolicyConfigError("critical_paths is required and must not be empty")
 
         generated = exclusions_raw.get("generated_and_lockfiles")
         policy = CognitivePolicy(
@@ -1127,7 +1123,7 @@ def policy_from_mapping(data: Any, notes: str = "") -> CognitivePolicy:
                     3.0,
                 ),
             ),
-            tier_2_rules=tuple(make_tier_rule(path) for path in paths),
+            critical_path_rules=tuple(make_critical_path_rule(path) for path in paths),
             exclusions=ExclusionsConfig(
                 bot_authors=_string_list(exclusions_raw.get("bot_authors"), "exclusions.bot_authors", ()),
                 generated_and_lockfiles=_string_list(
@@ -1187,7 +1183,7 @@ def load_policy(path: str | Path) -> CognitivePolicy:
 
 __all__ = [
     "DEFAULT_GENERATED_AND_LOCKFILES",
-    "DEFAULT_HEURISTIC_TIER2_PATTERNS",
+    "DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS",
     "ROOT_MODULE",
     "SPEC_VERSION",
     "assign_module",
@@ -1205,7 +1201,7 @@ __all__ = [
     "heuristic_policy",
     "is_excluded",
     "load_policy",
-    "make_tier_rule",
+    "make_critical_path_rule",
     "structural_directories",
     "structural_rules_from_tree",
     "structural_files",

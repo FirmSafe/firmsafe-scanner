@@ -123,7 +123,7 @@ def normalize_receipt(parsed: dict[str, Any]) -> dict[str, Any]:
         not _has_keys(parsed, ROOT_KEYS)
         or not _has_keys(parsed.get("privacy_policy"), PRIVACY_POLICY_KEYS)
         or not _has_keys(parsed.get("repo_overview"), REPO_OVERVIEW_KEYS)
-        or not isinstance(parsed.get("tier_2_modules"), list)
+        or not isinstance(parsed.get("critical_path_modules"), list)
     ):
         raise ViewerLoadError("receipt is not a complete schema 0.1.0 receipt")
     return _normalize_v01(parsed)
@@ -179,7 +179,7 @@ def _normalize_v01(parsed: dict[str, Any]) -> dict[str, Any]:
                 "status": "COMPLETED",
                 "window_days": parsed["window_days"],
                 "repo_overview": copy.deepcopy(overview),
-                "tier_2_modules": copy.deepcopy(parsed["tier_2_modules"]),
+                "critical_path_modules": copy.deepcopy(parsed["critical_path_modules"]),
                 "diligence_continuity": None,
             },
         },

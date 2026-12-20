@@ -10,7 +10,7 @@
     "policy_mode",
     "privacy_policy",
     "repo_overview",
-    "tier_2_modules"
+    "critical_path_modules"
   ],
   "properties": {
     "schema_version": { "const": "0.1.0" },
@@ -36,17 +36,17 @@
       "required": [
         "total_merged_prs_analyzed",
         "bots_and_excluded_prs_skipped",
-        "tier_2_merged_prs",
-        "tier_2_pr_share_pct"
+        "critical_path_merged_prs",
+        "critical_path_pr_share_pct"
       ],
       "properties": {
         "total_merged_prs_analyzed": { "type": "integer", "minimum": 0 },
         "bots_and_excluded_prs_skipped": { "type": "integer", "minimum": 0 },
-        "tier_2_merged_prs": { "type": "integer", "minimum": 0 },
-        "tier_2_pr_share_pct": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+        "critical_path_merged_prs": { "type": "integer", "minimum": 0 },
+        "critical_path_pr_share_pct": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
       }
     },
-    "tier_2_modules": {
+    "critical_path_modules": {
       "type": "array",
       "items": {
         "oneOf": [
@@ -74,7 +74,7 @@
               "module_path",
               "status",
               "basis",
-              "large_tier2_pr_count",
+              "large_critical_path_pr_count",
               "folded_duplicate_pr_count",
               "zero_comment_approval_rate",
               "fast_uncommented_approval_rate",
@@ -91,7 +91,7 @@
               },
               "basis": { "enum": ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"] },
               "status": { "const": "REPORTED" },
-              "large_tier2_pr_count": { "type": "integer", "minimum": 3 },
+              "large_critical_path_pr_count": { "type": "integer", "minimum": 3 },
               "folded_duplicate_pr_count": { "type": "integer", "minimum": 0 },
               "zero_comment_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "fast_uncommented_approval_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },

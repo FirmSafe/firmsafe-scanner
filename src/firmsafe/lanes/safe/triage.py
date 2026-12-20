@@ -43,7 +43,7 @@ def _safe_config(policy: object | None) -> SafeComplianceConfig:
 
 
 def _policy_rules(policy: object | None) -> tuple[object, ...]:
-    rules = getattr(policy, "tier_2_rules", ())
+    rules = getattr(policy, "critical_path_rules", ())
     return tuple(rules) if isinstance(rules, tuple) else ()
 
 
@@ -53,8 +53,8 @@ def _policy_exclusions(policy: object | None) -> tuple[str, ...]:
     return tuple(patterns) if isinstance(patterns, tuple) else ()
 
 
-def is_tier_2_path(path: str, policy: object | None = None) -> bool:
-    """Whether a path is Tier 2 under the policy or the built-in critical areas."""
+def is_critical_path(path: str, policy: object | None = None) -> bool:
+    """Whether a path is a critical code path under the policy or the built-in critical areas."""
     try:
         from firmsafe.policy import assign_module, is_excluded
 
@@ -139,9 +139,9 @@ def triage_file(
             matched_controls=matched,
             file_diff=file_diff,
         )
-    tier2 = is_tier_2_path(path, policy)
-    if scope == "tier_2_only":
-        if not tier2:
+    critical_path = is_critical_path(path, policy)
+    if scope == "critical_paths_only":
+        if not critical_path:
             return None
         matched = match_signal_controls(file_diff, catalog or load_catalog())
         return TriageFile(
@@ -151,7 +151,7 @@ def triage_file(
             file_diff=file_diff,
         )
     matched = match_signal_controls(file_diff, catalog or load_catalog())
-    if not tier2 and not matched:
+    if not critical_path and not matched:
         return None
     return TriageFile(
         path=path,
@@ -189,7 +189,7 @@ def triage_files(
             selected.append(decision)
     selected.sort(
         key=lambda item: (
-            0 if is_tier_2_path(item.path, policy) else 1,
+            0 if is_critical_path(item.path, policy) else 1,
             0 if item.matched_controls else 1,
             item.path,
         )
@@ -222,7 +222,7 @@ __all__ = [
     "CRITICAL_PATH_RE",
     "TriageFile",
     "TriageResult",
-    "is_tier_2_path",
+    "is_critical_path",
     "match_signal_controls",
     "triage_diff",
     "triage_file",

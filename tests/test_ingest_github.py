@@ -38,7 +38,7 @@ POLICY = policy_from_mapping(
         "spec_version": "0.1",
         "policy_owner": "team",
         "window_days": 90,
-        "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
+        "critical_paths": ["services/billing/**"],
         "exclusions": {"bot_authors": ["renovate"]},
     }
 )
@@ -575,7 +575,7 @@ def test_a_timeout_before_the_body_leaves_no_export(monkeypatch, tmp_path, capsy
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
     code = cli.main([
-        "scan", "--repo", "acme/shop", "--heuristic-tiers", "--days", "30",
+        "scan", "--repo", "acme/shop", "--heuristic-critical-paths", "--days", "30",
         "--out-json", "s.json", "--out-md", "r.md", "--max-api-requests", "800",
     ])
     assert code == 4
@@ -1112,7 +1112,7 @@ def test_comments_in_the_conversation_are_read_from_the_issue_endpoint(github):
         assert leak not in dumped, leak
 
 
-def test_only_tier2_pull_requests_get_their_conversation_read(github):
+def test_only_critical_path_pull_requests_get_their_conversation_read(github):
     github.prs = {
         1: api_pr(1, files=[api_file("docs/readme.md")], issue_comments=[issue_comment()]),
         2: api_pr(2, files=[api_file("services/billing/a.py")], issue_comments=[issue_comment()]),
@@ -1139,7 +1139,7 @@ def test_a_conversation_request_fails_like_any_other(github):
 
 def test_every_pull_request_cost_is_counted(github):
     # files, reviews, inline comments, conversation comments and commits: five requests
-    # for one Tier-2 pull request, after the one request that lists the window.
+    # for one pull request touching critical code paths, after the one request that lists the window.
     github.prs = {1: api_pr(1, files=[api_file("services/billing/a.py")])}
     result = make_client().scan("acme/shop", POLICY, now=NOW)
     assert result.requests_used == 6
@@ -1153,7 +1153,7 @@ def test_fast_skip_fetches_no_reviews_comments_or_commits(github):
     github.prs = {1: api_pr(1)}
     result = make_client().scan("acme/shop", POLICY, now=NOW)
     assert result.total_merged_prs_analyzed == 1
-    assert result.tier_2_merged_prs == 0
+    assert result.critical_path_merged_prs == 0
     assert result.records == ()
     assert github.calls_to("/files")
     assert not any(github.calls_to(suffix) for suffix in ("/reviews", "/comments", "/commits"))
@@ -1211,7 +1211,7 @@ def test_contributor_window_prs_fetch_reviews_but_not_commits(github):
     assert github.calls_to("/reviews") and github.calls_to("/comments")
     assert github.calls_to("/commits") == []
     assert result.total_merged_prs_analyzed == 0
-    assert result.tier_2_merged_prs == 0
+    assert result.critical_path_merged_prs == 0
 
 
 def test_wider_scan_window_widens_the_contributor_window(github):
@@ -1237,15 +1237,15 @@ def test_repo_overview_counts(github):
     assert result.repo_overview == {
         "total_merged_prs_analyzed": 3,
         "bots_and_excluded_prs_skipped": 2,
-        "tier_2_merged_prs": 2,
-        "tier_2_pr_share_pct": 66.7,
+        "critical_path_merged_prs": 2,
+        "critical_path_pr_share_pct": 66.7,
     }
 
 
 def test_empty_repository(github):
     result = make_client().scan("acme/shop", POLICY, now=NOW)
     assert result.records == ()
-    assert result.repo_overview["tier_2_pr_share_pct"] == 0.0
+    assert result.repo_overview["critical_path_pr_share_pct"] == 0.0
     assert result.requests_used == 1  # the listing alone
 
 
@@ -1272,7 +1272,7 @@ def test_scan_records_feed_the_metrics(github):
     report = compute_module_reports(result.records, POLICY, result.metrics_cutoff, result.privacy_cutoff)
     assert [r.module_path for r in report] == ["services/billing"]
     assert report[0].status == "REPORTED"
-    assert report[0].large_tier2_pr_count == 3
+    assert report[0].large_critical_path_pr_count == 3
     assert report[0].zero_comment_approval_rate == 1.0
 
 
@@ -1522,7 +1522,7 @@ def test_codeowners_paths_become_modules_declared_by_the_project(github):
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
 
     assert basis_by_path(result) == {"src/payments": "CODEOWNERS"}
-    rules = [(rule.raw_pattern, rule.basis) for rule in result.policy.tier_2_rules]
+    rules = [(rule.raw_pattern, rule.basis) for rule in result.policy.critical_path_rules]
     assert rules[:2] == [("src/payments/**", "CODEOWNERS"), ("apps/ledger/**", "CODEOWNERS")]
     assert all(basis == "KEYWORD" for _, basis in rules[2:])
     # Owners name people. They are used for nothing and kept nowhere.
@@ -1548,7 +1548,7 @@ def test_all_three_codeowners_locations_are_merged_when_the_tree_lists_them(gith
         "CODEOWNERS",
         "docs/CODEOWNERS",
     ]
-    declared = [rule.raw_pattern for rule in result.policy.tier_2_rules if rule.basis == "CODEOWNERS"]
+    declared = [rule.raw_pattern for rule in result.policy.critical_path_rules if rule.basis == "CODEOWNERS"]
     assert sorted(declared) == ["apps/billing/**", "apps/ledger/**", "src/payments/**"]
     assert basis_by_path(result) == {"src/payments": "CODEOWNERS"}
 
@@ -1588,12 +1588,12 @@ def test_broad_declared_paths_are_ownership_defaults_and_are_dropped(github):
     github.prs[1] = one_file_pr(1, "a", "packages/pkg0/mod0/auth/login.py")
     github.prs[2] = one_file_pr(2, "c", "apps/web/f0.py")
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
-    declared = [rule.raw_pattern for rule in result.policy.tier_2_rules if rule.basis == "CODEOWNERS"]
+    declared = [rule.raw_pattern for rule in result.policy.critical_path_rules if rule.basis == "CODEOWNERS"]
     # packages/ covers 90%; www/ is a declaration for a folder with no files... it covers none.
     assert sorted(declared) == ["Dockerfile", "apps/api/v2/**", "www/**"]
     assert "packages/**" not in declared
     assert basis_by_path(result) == {"packages/pkg0/mod0/auth": "KEYWORD"}
-    assert result.tier_2_merged_prs == 1
+    assert result.critical_path_merged_prs == 1
 
 
 def test_default_owner_pattern_names_no_critical_path(github):
@@ -1602,8 +1602,8 @@ def test_default_owner_pattern_names_no_critical_path(github):
     github.contents["CODEOWNERS"] = codeowners_document("* @everyone\n")
     github.prs[1] = one_file_pr(1, "a", "docs/readme.md")
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
-    assert result.tier_2_merged_prs == 0
-    assert not any(rule.basis == "CODEOWNERS" for rule in result.policy.tier_2_rules)
+    assert result.critical_path_merged_prs == 0
+    assert not any(rule.basis == "CODEOWNERS" for rule in result.policy.critical_path_rules)
 
 
 def test_branch_rule_paths_count_like_codeowners(github):
@@ -1638,7 +1638,7 @@ def test_broad_branch_rule_paths_are_dropped_too(github):
         {"type": "file_path_restriction", "parameters": {"restricted_file_paths": ["packages/", "apps/web/f0.py"]}}
     ]
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
-    declared = [rule.raw_pattern for rule in result.policy.tier_2_rules if rule.basis == "BRANCH_RULE"]
+    declared = [rule.raw_pattern for rule in result.policy.critical_path_rules if rule.basis == "BRANCH_RULE"]
     assert declared == ["apps/web/f0.py"]
 
 
@@ -1682,7 +1682,7 @@ def test_file_tree_yields_workflow_kubernetes_and_migration_folders_plus_single_
     assert basis_by_path(result) == {
         ".github/workflows": "FILE_TREE",
         "_root": "FILE_TREE",
-        "apps/api/v2": "FILE_TREE",  # the Dockerfile alone; its folder is not Tier 2 as a whole
+        "apps/api/v2": "FILE_TREE",  # the Dockerfile alone; its folder is not a critical code path as a whole
         "apps/api/v2/auth": "KEYWORD",  # the login code stays visible as its own module
         "deploy": "FILE_TREE",
         "infra/prod": "FILE_TREE",
@@ -1692,7 +1692,7 @@ def test_file_tree_yields_workflow_kubernetes_and_migration_folders_plus_single_
         "services/auth": "KEYWORD",
         "services/billing": "KEYWORD",
     }
-    assert result.tier_2_merged_prs == 11  # apps/api/v2/other.py is an ordinary file
+    assert result.critical_path_merged_prs == 11  # apps/api/v2/other.py is an ordinary file
     assert len(result.records[-2].files) == 1
 
 
@@ -1729,7 +1729,7 @@ def test_one_overlong_tree_path_makes_the_whole_tree_unavailable(github):
     github.prs[1] = one_file_pr(1, "a", "Dockerfile")
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
     assert basis_by_path(result) == {}
-    assert result.tier_2_merged_prs == 0
+    assert result.critical_path_merged_prs == 0
 
 
 def test_overlong_path_on_a_folder_entry_makes_the_tree_unavailable(github):
@@ -1767,7 +1767,7 @@ def test_every_discovery_request_is_counted(github):
     scanner = make_client()
     scanner.scan("acme/shop", heuristic_policy(), now=NOW)
     # preflight, repository, 404 branch rules, 404 tree, then listing, files,
-    # reviews, comments and commits for the one Tier-2 pull request.
+    # reviews, comments and commits for the one pull request touching critical code paths.
     assert scanner.requests_used == len(github.calls) == 9
 
 
@@ -1814,7 +1814,7 @@ def test_oversized_or_binary_codeowners_is_ignored(github):
     github.contents["CODEOWNERS"] = {"type": "file", "encoding": "base64", "size": 10, "content": "not base64!"}
     github.prs[1] = one_file_pr(1, "a", "src/x.py")
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
-    assert result.tier_2_merged_prs == 0
+    assert result.critical_path_merged_prs == 0
 
 
 @pytest.mark.parametrize("branch", ["../../rate_limit", "a b", "x\r\nInjected: 1", "", "é", None, 7])
@@ -1841,7 +1841,7 @@ def test_lie_about_codeowners_size_is_not_trusted(github):
     }
     github.prs[1] = one_file_pr(1, "a", "src/x.py")
     result = make_client().scan("acme/shop", heuristic_policy(), now=NOW)
-    assert result.tier_2_merged_prs == 0
+    assert result.critical_path_merged_prs == 0
     valid = base64.b64encode(b"src/** @team").decode()
     assert ingest_github._codeowners_text({"type": "file", "encoding": "base64", "size": -1, "content": valid}) == ""
     assert ingest_github._codeowners_text({"type": "file", "encoding": "base64", "size": 0, "content": valid}) == "src/** @team"

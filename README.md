@@ -19,10 +19,10 @@ firmsafe turns that into an aggregate signal for each critical directory:
 
 ## How a scan works
 
-1. **Load the policy.** `COGNITIVE.md` lists the critical paths (Tier 2) and the files to ignore.
+1. **Load the policy.** `COGNITIVE.md` lists the critical code paths and the files to ignore.
 2. **List merged pull requests.** The scan walks closed pull or merge requests newest first and stops when it passes the lookback window.
 3. **Discard diffs immediately.** GitHub and GitLab return each changed file's diff in its response. firmsafe removes the diff and file URLs from each record before doing anything else with it.
-4. **Group files into modules.** Each file is matched against the Tier 2 patterns. Files that match exclusions such as lockfiles are dropped first.
+4. **Group files into modules.** Each file is matched against the critical code path patterns. Files that match exclusions such as lockfiles are dropped first.
 5. **Set aside removals and count copies once.** A change that only removes code does not make a pull request large. Copies of one change across branches are folded into one sample entry.
 6. **Apply two thresholds.** Metrics are published for a module only when enough distinct people contributed to it and enough large pull requests touched it.
 7. **Compute metrics and risk flags** for the modules that pass both thresholds.
@@ -80,7 +80,7 @@ You need Python 3.11 or newer and a GitHub token with read access to the reposit
 python -m pip install "git+https://github.com/FirmSafe/firmsafe-scanner@<COMMIT_SHA>"
 export GITHUB_TOKEN="$(gh auth token)" # or paste any read-only token
 firmsafe init-policy
-# Edit COGNITIVE.md so tier_2_critical.paths lists your critical directories.
+# Edit COGNITIVE.md so critical_paths lists your critical code path directories.
 firmsafe scan --repo OWNER/REPO --days 90
 firmsafe verify-export firmsafe-summary.json
 ```
@@ -102,13 +102,13 @@ python scripts/verify_export.py firmsafe-summary.json
 
 ### Try it on a repository without a policy file
 
-Without a policy file, `--heuristic-tiers` scans with three signals that need no setup. When a valid `COGNITIVE.md` exists, it is used instead and these signals do not apply. The signals are tried in this order:
+Without a policy file, `--heuristic-critical-paths` scans with three signals that need no setup. When a valid `COGNITIVE.md` exists, it is used instead and these signals do not apply. The signals are tried in this order:
 
 1. **What the repository declares.** The path patterns in a `CODEOWNERS` file (in the repository root, `docs/` or `.github/`) and the restricted file paths of a branch rule that limits where commits may land. The owners named in `CODEOWNERS` are not used for anything and are never stored or written.
 2. **What the file tree contains.** One request lists the file tree. No file contents are read. It goes by conventional file names and locations only, and it marks either a whole folder or a single file:
 
 - **Whole folders:** the CI workflow folder (`.github/workflows`); Kubernetes and Helm folders, meaning a folder with a `kustomization.yml` or `.yaml`, a Helm `Chart.yml`, `.yaml` or `Chart.lock`, or any YAML, JSON, Terraform or container file inside a folder named `k8s`, `kubernetes`, `kube`, `helm` or `charts`; and migration folders with at least two files named like `V1__name.sql`, `0001_name.py`, `20261001000000_name.rb`, or a pair of `up.sql` and `down.sql`.
-- **Single files:** `Dockerfile`, `Dockerfile.<variant>`, `<name>.Dockerfile`, `docker-compose*.yml` or `.yaml`, `compose*.yml` or `.yaml`, any `*.tf` or `*.tf.json` file, and a `*.k8s.yml`, `.yaml` or `.json`, `*.kubernetes.*` or `*.minikube.*` file outside a Kubernetes or Helm folder. Such a file belongs to the module of the folder that contains it. The rest of that folder is not Tier 2, so code next to a `Dockerfile`, such as authentication under `apps/api/v2`, is still found by the other signals.
+- **Single files:** `Dockerfile`, `Dockerfile.<variant>`, `<name>.Dockerfile`, `docker-compose*.yml` or `.yaml`, `compose*.yml` or `.yaml`, any `*.tf` or `*.tf.json` file, and a `*.k8s.yml`, `.yaml` or `.json`, `*.kubernetes.*` or `*.minikube.*` file outside a Kubernetes or Helm folder. Such a file belongs to the module of the folder that contains it. The rest of that folder is not a critical code path, so code next to a `Dockerfile`, such as authentication under `apps/api/v2`, is still found by the other signals.
 3. **Folder keywords.** Folders whose name contains a word such as `auth`, `billing`, `payment`, `ledger`, `migration`, `crypto`, `security`, `infra` or `terraform`. The word is found whatever its letter case, so `Payment`, `AUTH` and `billing` all match. The module keeps the spelling of the repository, for example `src/Shop/Component/Payment`. Only these built-in keywords match in any letter case. A pattern in a `COGNITIVE.md`, a `CODEOWNERS` file or a branch rule matches as it is written.
 
 At most 128 folders and 512 single files from the tree are used, and at most 500 declared paths. The repository root is never treated as one whole folder.
@@ -116,14 +116,14 @@ At most 128 folders and 512 single files from the tree are used, and at most 500
 Every module in the results names the signal that found it in its `basis` field.
 
 ```bash
-firmsafe scan --repo OWNER/REPO --heuristic-tiers --days 180
+firmsafe scan --repo OWNER/REPO --heuristic-critical-paths --days 180
 ```
 
-When the policy file is missing or invalid and `--heuristic-tiers` is set, firmsafe prints a notice and scans with these signals. The output records `policy_mode: "heuristic"` so that nobody mistakes the result for a reviewed policy. Use it to explore, then write a real `COGNITIVE.md`.
+When the policy file is missing or invalid and `--heuristic-critical-paths` is set, firmsafe prints a notice and scans with these signals. The output records `policy_mode: "heuristic"` so that nobody mistakes the result for a reviewed policy. Use it to explore, then write a real `COGNITIVE.md`.
 
 A repository without `CODEOWNERS` or without such a branch rule is a normal case. The scan then uses the other two signals. A broad `CODEOWNERS` line such as `* @team` is ignored, because it names a default owner rather than one path. So is any declared path that covers a fifth or more of the files in the repository, such as `packages/` in a monorepo: it is an ownership default, not one critical area.
 
-GitHub allows 60 API requests per hour without a token. A scan needs one request per merged pull request in the lookback window, and up to four more for each pull request that touches Tier 2 files, so run scans with a token, which allows 5,000 requests per hour. See [Stay within the API budget](#stay-within-the-api-budget).
+GitHub allows 60 API requests per hour without a token. A scan needs one request per merged pull request in the lookback window, and up to four more for each pull request that touches critical code path files, so run scans with a token, which allows 5,000 requests per hour. See [Stay within the API budget](#stay-within-the-api-budget).
 
 ### Pin the action to a commit
 
@@ -165,12 +165,10 @@ privacy:
 thresholds:
   large_pr_net_loc: 200
   fast_approval_minutes: 3.0
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
-      - "services/auth/**"
-      - "db/migrations/**"
+critical_paths:
+  - "services/billing/**"
+  - "services/auth/**"
+  - "db/migrations/**"
 exclusions:
   bot_authors:
     - "dependabot[bot]"
@@ -192,19 +190,19 @@ Describe your review rules here in plain language.
 | `policy_owner` | string | required | Team that maintains the policy. Use a team name, never a person's name. |
 | `window_days` | integer | `90` | Length of the scan window. `--days` overrides it. |
 | `privacy.min_distinct_contributors_k` | integer | `3` | Minimum number of distinct human contributors a module needs before any metric is published. Cannot go below 3. |
-| `privacy.min_large_prs_n` | integer | `3` | Minimum number of large Tier 2 pull requests a module needs in the scan window. Cannot go below 3. |
+| `privacy.min_large_prs_n` | integer | `3` | Minimum number of large critical code path pull requests a module needs in the scan window. Cannot go below 3. |
 | `privacy.contributor_window_days` | integer | `180` | Lookback period for counting contributors. Cannot go below 90. |
 | `thresholds.large_pr_net_loc` | integer | `200` | Added plus deleted lines in one module that make a pull request large. Must be at least 1. |
 | `thresholds.fast_approval_minutes` | number | `3.0` | Approval latency below which an uncommented approval counts as fast. Must be above 0. |
-| `tiers.tier_2_critical.paths` | list of strings | required | Path patterns for critical code. See [Path patterns](#path-patterns). |
+| `critical_paths` | list of strings | required | Path patterns for critical code paths. See [Path patterns](#path-patterns). |
 | `exclusions.bot_authors` | list of strings | none | Accounts to always treat as bots. GitHub bot accounts and logins ending in `[bot]` are detected automatically. |
 | `exclusions.generated_and_lockfiles` | list of strings | standard lockfile and generated-file patterns | Files that are ignored entirely. When this key is omitted, a standard list of lockfile and generated-file patterns applies. |
 
 The contributor count always looks back at least as far as the scan window.
 
-A policy is invalid, and the scan exits with code 3, when a value is below its floor, a path pattern is malformed, or `tiers.tier_2_critical.paths` is empty.
+A policy is invalid, and the scan exits with code 3, when a value is below its floor, a path pattern is malformed, or `critical_paths` is empty.
 
-v0.1 reads only `tiers.tier_2_critical.paths`. Describe lower-risk tiers in the free text below the YAML block. firmsafe does not read them.
+Version 0.1 and version 0.2 policies both use `critical_paths` at the top level. Describe other code in the free text below the YAML block. firmsafe does not read it.
 
 ### Path patterns
 
@@ -226,10 +224,10 @@ Patterns are written with forward slashes and matched against paths relative to 
 
 ### How files map to modules
 
-Each Tier 2 file belongs to one module, and the report has one row per module. The module's name, `module_path`, is always a directory path such as `services/billing`, never a pattern.
+Each file in a critical code path belongs to one module, and the report has one row per module. The module's name, `module_path`, is always a directory path such as `services/billing`, never a pattern.
 
-- Exclusions are checked before Tier 2 patterns. A file that matches an exclusion is ignored entirely.
-- The first matching pattern in `tiers.tier_2_critical.paths` decides the module. Put specific patterns before broad ones.
+- Exclusions are checked before critical code path patterns. A file that matches an exclusion is ignored entirely.
+- The first matching pattern in `critical_paths` decides the module. Put specific patterns before broad ones.
 - If the pattern starts with plain directory names, the module is those names. `services/billing/**` gives `services/billing`. `db/**/migration.sql` gives `db`. Patterns that share a leading directory share one module.
 - Only directory names count. A pattern that names one file gives the directory that contains it. `src/firmsafe/verify_export.py` gives `src/firmsafe`. A pattern with no plain directory before it, such as `action.yml`, `*.sql` or `**/*.sql`, uses the directory of each matched file.
 - If the pattern starts with a wildcard, the module comes from the matched file. `**/migrations/**` matching `apps/core/migrations/001.sql` gives `apps/core/migrations`. A matching file in the repository root gives `_root`.
@@ -247,7 +245,7 @@ When a declared pattern starts with a wildcard and its folder name occurs more t
 | `--provider github\|gitlab` | `github` | Version control provider to scan. |
 | `--repo OWNER/REPO` | `$GITHUB_REPOSITORY` or `$CI_PROJECT_PATH` | Repository to scan. GitLab project paths may include subgroups. |
 | `--policy PATH` | `COGNITIVE.md` | Path to the policy file. |
-| `--heuristic-tiers` | off | Scan without a policy file when it is missing or invalid, using what the repository declares, its file tree and folder keywords. |
+| `--heuristic-critical-paths` | off | Scan without a policy file when it is missing or invalid, using what the repository declares, its file tree and folder keywords. |
 | `--days N` | policy `window_days`, then `90` | Scan window in days, from 1 to 366. |
 | `--max-api-requests N` | `800` | Hard limit on GitHub API requests for one scan. |
 | `--out-json PATH` | `firmsafe-summary.json` | Machine-readable output. |
@@ -293,7 +291,7 @@ firmsafe check-pr --local-diff main..HEAD --policy COGNITIVE.md
 | `--provider github\|gitlab` | `github` | Version control provider. |
 | `--repo OWNER/REPO` | provider environment variable | Repository or project path. |
 | `--policy PATH` | `COGNITIVE.md` | Path to the policy file. |
-| `--heuristic-tiers` | off | Check without a policy file when it is missing or invalid. |
+| `--heuristic-critical-paths` | off | Check without a policy file when it is missing or invalid. |
 | `--days N` | policy `window_days`, then `90` | Window in days, from 1 to 366. |
 | `--lanes safe,yours` | `safe,yours` | Comma-separated lanes to run (`safe`, `yours`, `oversight`). |
 | `--post-comments` | off | Post one marker summary comment and inline comments for safe findings after the export passes verification. Comments hold only structured fields: no diff text, model prose or personal data. |
@@ -333,10 +331,10 @@ All requests are `GET` requests to the GitHub API. Nothing is sent anywhere else
 
 | Endpoint | What is used from the response |
 | --- | --- |
-| `/repos/{owner}/{repo}` | The name of the default branch. Only with `--heuristic-tiers`. |
-| `/repos/{owner}/{repo}/rules/branches/{branch}` | The restricted file paths of branch rules that limit file paths. Only with `--heuristic-tiers`. |
-| `/repos/{owner}/{repo}/git/trees/{branch}?recursive=1` | File paths only, to find workflow, Kubernetes, Helm and migration folders and single deployment files, and to measure how much of the repository a declared path covers. File contents are never fetched. Only with `--heuristic-tiers`. |
-| `/repos/{owner}/{repo}/contents/{path}` | The text of `CODEOWNERS`. Only with `--heuristic-tiers`, only when the file tree is complete, and only for the `CODEOWNERS` locations the tree shows. |
+| `/repos/{owner}/{repo}` | The name of the default branch. Only with `--heuristic-critical-paths`. |
+| `/repos/{owner}/{repo}/rules/branches/{branch}` | The restricted file paths of branch rules that limit file paths. Only with `--heuristic-critical-paths`. |
+| `/repos/{owner}/{repo}/git/trees/{branch}?recursive=1` | File paths only, to find workflow, Kubernetes, Helm and migration folders and single deployment files, and to measure how much of the repository a declared path covers. File contents are never fetched. Only with `--heuristic-critical-paths`. |
+| `/repos/{owner}/{repo}/contents/{path}` | The text of `CODEOWNERS`. Only with `--heuristic-critical-paths`, only when the file tree is complete, and only for the `CODEOWNERS` locations the tree shows. |
 | `/repos/{owner}/{repo}/pulls` | Merge time, creation time, author account type, labels. |
 | `/repos/{owner}/{repo}/pulls/{n}/files` | File name, added and deleted line counts. The diff is discarded on arrival. |
 | `/repos/{owner}/{repo}/pulls/{n}/reviews` | Review state and time, body length, reviewer account type. |
@@ -344,11 +342,11 @@ All requests are `GET` requests to the GitHub API. Nothing is sent anywhere else
 | `/repos/{owner}/{repo}/issues/{n}/comments` | Time of each comment in the pull request conversation and author account type. The comment text is never read. |
 | `/repos/{owner}/{repo}/pulls/{n}/commits` | Commit author and committer dates, whether a commit is a merge, whether it carries a human co-author trailer. |
 
-Pull requests that touch no Tier 2 file skip the last four requests. The four `--heuristic-tiers` requests add at most six requests to a scan, and every one of them counts against `--max-api-requests`. When one of them answers `404` because the file or rule does not exist, the scan continues. Any other error ends the scan with exit code 4.
+Pull requests that touch no critical code path file skip the last four requests. The four `--heuristic-critical-paths` requests add at most six requests to a scan, and every one of them counts against `--max-api-requests`. When one of them answers `404` because the file or rule does not exist, the scan continues. Any other error ends the scan with exit code 4.
 
 ### Stay within the API budget
 
-The scan makes one request per merged pull request in the lookback window, plus up to four more for each pull request that touches Tier 2 files. How many pull requests touch Tier 2 files is known only after their files were read.
+The scan makes one request per merged pull request in the lookback window, plus up to four more for each pull request that touches critical code path files. How many pull requests touch critical code path files is known only after their files were read.
 
 - **The window is listed first.** One request per 100 closed pull requests lists the lookback window, before any file, review, comment or commit is fetched. That shows how many merged pull requests the window holds.
 - **A long scan is reported before the fetching starts.** When the pull requests in the window may need more requests than are left, firmsafe prints a warning to standard error that starts with `[FIRMSAFE-QUOTA]`. It gives the number of merged pull requests, the requests the scan needs at least and at most, and what is left of each limit:
@@ -373,7 +371,7 @@ Large scans can exceed one hour's GitHub quota. Pass `--checkpoint-file .firmsaf
 firmsafe scan --repo OWNER/REPO --days 180 --checkpoint-file .firmsafe-checkpoint.json
 ```
 
-The first run exits with code 4, writes the position it reached, the scan parameters, a checkpoint-scoped pseudonymization key and pseudonymized partial results, and sends no export. The checkpoint keeps the scan settings of the effective policy, including the organisation profile's region, sector and frameworks and the previous-window comparison setting, so the next run continues with the same rules as the first. Free-form policy notes and data classes are not written to the checkpoint: a resume takes them from the requested policy, keeps only a digest of the policy notes to detect changed notes, and refuses a checkpoint whose restored policy differs from the policy given to the command. A heuristic scan may have added Tier-2 paths that it found in the repository; every other setting must be the same. That run validates that the checkpoint matches the repository and policy, continues from the saved position without repeating finished requests, and deletes the checkpoint when the scan completes. The checkpoint holds no account names, commit hashes, pull request titles, file contents or diffs; it is never exported and is written with owner-only permissions. A checkpoint from a different repository or policy, or one written in an older checkpoint format, exits with code 3 instead of resuming with default settings. Delete the file to start a fresh scan instead.
+The first run exits with code 4, writes the position it reached, the scan parameters, a checkpoint-scoped pseudonymization key and pseudonymized partial results, and sends no export. The checkpoint keeps the scan settings of the effective policy, including the organisation profile's region, sector and frameworks and the previous-window comparison setting, so the next run continues with the same rules as the first. Free-form policy notes and data classes are not written to the checkpoint: a resume takes them from the requested policy, keeps only a digest of the policy notes to detect changed notes, and refuses a checkpoint whose restored policy differs from the policy given to the command. A heuristic scan may have added critical code paths that it found in the repository; every other setting must be the same. That run validates that the checkpoint matches the repository and policy, continues from the saved position without repeating finished requests, and deletes the checkpoint when the scan completes. The checkpoint holds no account names, commit hashes, pull request titles, file contents or diffs; it is never exported and is written with owner-only permissions. A checkpoint from a different repository or policy, or one written in an older checkpoint format, exits with code 3 instead of resuming with default settings. Delete the file to start a fresh scan instead.
 
 Diffs remain off by default: scans discard every patch and file URL as soon as the response arrives. The safe lane is opt-in for `check-pr`; even then diffs stay in memory only and are never written to an export, report, comment or checkpoint.
 
@@ -438,15 +436,15 @@ Diffs remain off by default: scans discard every patch and file URL as soon as t
       "repo_overview": {
         "total_merged_prs_analyzed": 312,
         "bots_and_excluded_prs_skipped": 74,
-        "tier_2_merged_prs": 43,
-        "tier_2_pr_share_pct": 13.8
+        "critical_path_merged_prs": 43,
+        "critical_path_pr_share_pct": 13.8
       },
-      "tier_2_modules": [
+      "critical_path_modules": [
         {
           "module_path": "services/billing",
           "status": "REPORTED",
           "basis": "COGNITIVE_MD",
-          "large_tier2_pr_count": 9,
+          "large_critical_path_pr_count": 9,
           "folded_duplicate_pr_count": 4,
           "zero_comment_approval_rate": 0.444,
           "fast_uncommented_approval_rate": 0.222,
@@ -498,27 +496,27 @@ Diffs remain off by default: scans discard every patch and file URL as soon as t
 | `lanes.oversight.window_days` | Scan window that was used. |
 | `lanes.oversight.repo_overview.total_merged_prs_analyzed` | Merged pull requests written by people in the scan window, with at least one file left after exclusions. |
 | `lanes.oversight.repo_overview.bots_and_excluded_prs_skipped` | Pull requests in the scan window skipped because a bot wrote them or every changed file matched an exclusion. |
-| `lanes.oversight.repo_overview.tier_2_merged_prs` | Of the analyzed pull requests, those that changed at least one Tier 2 file. |
-| `lanes.oversight.repo_overview.tier_2_pr_share_pct` | `tier_2_merged_prs` as a percentage of `total_merged_prs_analyzed`. |
-| `lanes.oversight.tier_2_modules` | One entry per Tier 2 module touched by a merged pull request written by a person during the contributor window (at least 180 days). Numbers are computed only from pull requests inside the scan window, so a module touched only by older pull requests appears as suppressed. |
-| `tier_2_modules[].module_path` | Directory path of the module. |
-| `tier_2_modules[].status` | `REPORTED`, `SUPPRESSED_K_ANONYMITY` or `SUPPRESSED_LOW_SAMPLE`. See [Suppressed modules](#suppressed-modules). |
-| `tier_2_modules[].basis` | What found the module: `COGNITIVE.md` (`COGNITIVE_MD`), a `CODEOWNERS` file (`CODEOWNERS`), a branch rule (`BRANCH_RULE`), the file tree (`FILE_TREE`) or a folder keyword (`KEYWORD`). When more than one found it, the best-founded one is named. |
-| `tier_2_modules[].drift_delta` | Change against the previous window (`zero_comment_approval_rate_delta`, `median_approval_min_delta`, `direction`: `IMPROVING`, `STABLE` or `DEGRADING`), or `null` when comparison is off or the previous report was suppressed. |
-| `tier_2_modules[].concentration_risk` | `HEALTHY` or `MODERATE_CONCENTRATION` when one pseudonymous contributor's share of module participation is above 70%. Only reported modules carry it. |
-| `lanes.oversight.diligence_continuity` | Always `null` in internal mode. In diligence mode, aggregate counts only: `single_maintainer_module_count`, `unowned_tier2_module_count` and `modules_by_concentration_bucket`. |
+| `lanes.oversight.repo_overview.critical_path_merged_prs` | Of the analyzed pull requests, those that changed at least one critical code path file. |
+| `lanes.oversight.repo_overview.critical_path_pr_share_pct` | `critical_path_merged_prs` as a percentage of `total_merged_prs_analyzed`. |
+| `lanes.oversight.critical_path_modules` | One entry per critical code path module touched by a merged pull request written by a person during the contributor window (at least 180 days). Numbers are computed only from pull requests inside the scan window, so a module touched only by older pull requests appears as suppressed. |
+| `critical_path_modules[].module_path` | Directory path of the module. |
+| `critical_path_modules[].status` | `REPORTED`, `SUPPRESSED_K_ANONYMITY` or `SUPPRESSED_LOW_SAMPLE`. See [Suppressed modules](#suppressed-modules). |
+| `critical_path_modules[].basis` | What found the module: `COGNITIVE.md` (`COGNITIVE_MD`), a `CODEOWNERS` file (`CODEOWNERS`), a branch rule (`BRANCH_RULE`), the file tree (`FILE_TREE`) or a folder keyword (`KEYWORD`). When more than one found it, the best-founded one is named. |
+| `critical_path_modules[].drift_delta` | Change against the previous window (`zero_comment_approval_rate_delta`, `median_approval_min_delta`, `direction`: `IMPROVING`, `STABLE` or `DEGRADING`), or `null` when comparison is off or the previous report was suppressed. |
+| `critical_path_modules[].concentration_risk` | `HEALTHY` or `MODERATE_CONCENTRATION` when one pseudonymous contributor's share of module participation is above 70%. Only reported modules carry it. |
+| `lanes.oversight.diligence_continuity` | Always `null` in internal mode. In diligence mode, aggregate counts only: `single_maintainer_module_count`, `unowned_critical_path_module_count` and `modules_by_concentration_bucket`. |
 
 ### Drift comparison and diligence mode
 
 When a version 2 policy sets `oversight.compare_previous_window: true`, the scan reads the previous window of the same length and compares each reported module's zero-comment approval rate and median approval latency with it. A module that was suppressed in the previous window has no delta, so small-sample suppression is never worked around. The extra pull requests count against `--max-api-requests` and the quota checks.
 
-Diligence mode is opt-in for deal-readiness summaries. Both flags are required: `firmsafe scan --mode diligence --authorize-diligence-export`. It exports the same oversight and lane findings plus aggregate continuity counts (single-maintainer modules, unowned Tier 2 modules and how many modules fall in each concentration bucket). It never exports account names, individual scores, data about one person or a module ranking. Omitting either flag, or passing `--authorize-diligence-export` without `--mode diligence`, exits with code 3.
+Diligence mode is opt-in for deal-readiness summaries. Both flags are required: `firmsafe scan --mode diligence --authorize-diligence-export`. It exports the same oversight and lane findings plus aggregate continuity counts (single-maintainer modules, unowned critical code path modules and how many modules fall in each concentration bucket). It never exports account names, individual scores, data about one person or a module ranking. Omitting either flag, or passing `--authorize-diligence-export` without `--mode diligence`, exits with code 3.
 
 ### What the metrics count
 
 | Term | Meaning |
 | --- | --- |
-| Large Tier 2 pull request | A merged pull request written by a person whose files in one module total at least `large_pr_net_loc` added and deleted lines, with more than one added line per 100 deleted lines. Copies then count once, as explained below. |
+| Large critical code path pull request | A merged pull request written by a person whose files in one module total at least `large_pr_net_loc` added and deleted lines, with more than one added line per 100 deleted lines. Copies then count once, as explained below. |
 | Human approval | An `APPROVED` review from a person other than the pull request author, submitted before the merge. |
 | Substantive feedback | A comment from a person other than the author, whether it is an inline review comment or a comment in the conversation of the pull request. Or a review from a person other than the author that requests changes, has a comment state, or has a body of at least 25 characters that is not a stock phrase. |
 | Paired pull request | A pull request with a `paired`, `pair-programmed`, `mob` or `mob-programmed` label, or with a commit whose `Co-authored-by:` trailer names a person rather than a known AI coding tool. |
@@ -537,8 +535,8 @@ Every pull request connected by these comparisons forms one change. The change k
 
 | Metric | Definition |
 | --- | --- |
-| `large_tier2_pr_count` | Number of distinct large Tier 2 changes in the module during the scan window, after removals are excluded and copies are folded. Always 3 or more in a reported module. |
-| `folded_duplicate_pr_count` | Number of qualifying pull requests that were folded into other changes in this module. For example, `large_tier2_pr_count: 3` and `folded_duplicate_pr_count: 4` mean seven qualifying pull requests represented three changes. |
+| `large_critical_path_pr_count` | Number of distinct large critical code path changes in the module during the scan window, after removals are excluded and copies are folded. Always 3 or more in a reported module. |
+| `folded_duplicate_pr_count` | Number of qualifying pull requests that were folded into other changes in this module. For example, `large_critical_path_pr_count: 3` and `folded_duplicate_pr_count: 4` mean seven qualifying pull requests represented three changes. |
 | `zero_comment_approval_rate` | Share of the distinct changes that received a human approval but no substantive feedback, and were not paired. |
 | `fast_uncommented_approval_rate` | Share of the distinct changes whose latest human approval came less than `fast_approval_minutes` after the last commit was ready for review, with no substantive feedback and no pairing. |
 | `median_last_push_to_approval_min` | Median number of minutes between the last commit ready for review and the latest human approval, across distinct changes that had both. `null` when none did. |
@@ -565,7 +563,7 @@ A module gets no metrics unless it passes two checks, in this order:
 | Status | Reason |
 | --- | --- |
 | `SUPPRESSED_K_ANONYMITY` | Fewer than `min_distinct_contributors_k` distinct people wrote, reviewed or commented on the module's pull requests during the contributor window. |
-| `SUPPRESSED_LOW_SAMPLE` | Fewer than `min_large_prs_n` large Tier 2 pull requests touched the module during the scan window. |
+| `SUPPRESSED_LOW_SAMPLE` | Fewer than `min_large_prs_n` large critical code path pull requests touched the module during the scan window. |
 
 A suppressed module lists only `module_path`, `status` and `basis`. Its contributor count, its number of distinct changes, its folded-copy count and all rates are left out, so a reader cannot work back to a number that describes one or two people or pull requests.
 
@@ -683,7 +681,7 @@ The verifier uses only the Python standard library and runs on Python 3.10 or ne
 
 When a check fails, the verifier:
 
-- prints one line to standard error, such as `[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_EMAIL path=$.tier_2_modules[0].module_path`,
+- prints one line to standard error, such as `[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_EMAIL path=$.critical_path_modules[0].module_path`,
 - deletes the export file, unless `--keep-on-fail` is given,
 - exits with code 2.
 
@@ -707,7 +705,7 @@ GitHub and GitLab include each changed file's diff in their responses. By defaul
 
 The yours lane reads local lockfiles, manifests, SBOM files (including `--sbom PATH`) and source-map configuration files. It makes no network or model calls and exports only structured finding fields, never file contents. License checks normalize known license ids, aliases and common registry names such as `Ruby`, `Commercial` and `Apache License (2.0)` to canonical identifiers, while unknown or malformed registry text stays `UNKNOWN_LICENSE` and is never echoed. An `OR` dual license is classified branch by branch, and a copyleft branch is reported even when another branch is permissive or commercial.
 
-With `--heuristic-tiers`, firmsafe also lists the file tree. It reads file paths only and never fetches file contents. The only file whose text it reads is `CODEOWNERS`, and it keeps only the path patterns from it.
+With `--heuristic-critical-paths`, firmsafe also lists the file tree. It reads file paths only and never fetches file contents. The only file whose text it reads is `CODEOWNERS`, and it keeps only the path patterns from it.
 
 The scan also receives the text of comments, review bodies and commit messages, because it needs the length of a review body and a yes or no on co-author trailers. The text of a comment is never looked at. Only lengths, flags and timestamps remain. None of this text is written to disk, printed or logged.
 
@@ -771,7 +769,7 @@ The action runs the scan, then runs the standalone verifier as a separate step, 
 | `repo` | `${{ github.repository }}` | Repository to scan, as `OWNER/REPO`. |
 | `provider` | `github` | Version control provider: `github` or `gitlab`. |
 | `policy` | `COGNITIVE.md` | Path to the policy file, relative to the workspace. |
-| `heuristic-tiers` | `false` | `true` to scan without a policy file when it is missing or invalid. The scan then uses what the repository declares, its file tree and folder keywords. |
+| `heuristic-critical-paths` | `false` | `true` to scan without a policy file when it is missing or invalid. The scan then uses what the repository declares, its file tree and folder keywords. |
 | `days` | `90` | Scan window in days, from 1 to 366. |
 | `max-api-requests` | `800` | Hard limit on GitHub API requests. |
 | `out-json` | `firmsafe-summary.json` | Path of the summary file, relative to the workspace. |
@@ -807,7 +805,7 @@ The action also exposes the output `dashboard_path`, the path of the rendered da
 - **Pairing needs a signal.** Pair programming is recognized only by labels and co-author trailers. Unmarked pair work is not recognized.
 - **Every comment counts the same.** A comment from a person other than the author counts as feedback, whether it is an inline review comment or a comment in the conversation, however short it is. firmsafe does not read the comment and cannot tell a question from a note such as "done".
 - **Only merged pull requests are analyzed.** Open and closed-unmerged pull requests are ignored.
-- **Buckets follow the policy.** A broad pattern listed before specific ones merges several areas into one module. With `--heuristic-tiers`, a broad `CODEOWNERS` pattern such as `src/` covers everything under it, so folder keywords inside it are not reported separately.
+- **Buckets follow the policy.** A broad pattern listed before specific ones merges several areas into one module. With `--heuristic-critical-paths`, a broad `CODEOWNERS` pattern such as `src/` covers everything under it, so folder keywords inside it are not reported separately.
 - **Heuristic signals are a starting point.** The declared and file tree signals both need a complete file tree of at most 100,000 files. When GitHub truncates the tree listing of a very large repository, or the tree cannot be read, neither is used and only the folder keywords remain. Write a `COGNITIVE.md` for a reviewed policy.
 - **firmsafe does not read code by default.** It cannot judge whether a review was competent or whether comments were resolved. The optional safe lane reads sanitized diff text only to check the control catalog with your configured model.
 - **Only GitHub and GitLab.** Other forges and CSV exports are not supported yet.
@@ -826,15 +824,15 @@ The action also exposes the output `dashboard_path`, the path of the rendered da
 | Exit code 4, HTTP 401 or 403 | The token is missing, expired or lacks access. | Check `GITHUB_TOKEN`. For a private repository the token must be able to read it. |
 | Exit code 4, HTTP 404 | The repository does not exist or the token cannot see it. | Check `--repo` and the token. |
 | Exit code 4, HTTP 429 or a rate-limit header | GitHub or GitLab asked the scan to slow down, or `RateLimit-Remaining` is low. | Run the scan again later. firmsafe never waits and retries on its own. |
-| Exit code 3 | The policy is missing or invalid. | Run `firmsafe init-policy`, or pass `--heuristic-tiers` to scan without one. With that flag, a missing or invalid policy falls back to the built-in signals and a notice is printed. |
+| Exit code 3 | The policy is missing or invalid. | Run `firmsafe init-policy`, or pass `--heuristic-critical-paths` to scan without one. With that flag, a missing or invalid policy falls back to the built-in signals and a notice is printed. |
 | Exit code 3, message says the file already exists | `firmsafe init-policy` refuses to overwrite a `COGNITIVE.md`. | Edit the file you have, or pass `--force` to replace it. |
 | Exit code 3, message mentions `GITHUB_REPOSITORY` | No repository was given. | Pass `--repo OWNER/REPO`. GitHub Actions sets `GITHUB_REPOSITORY` for the action. |
 | Exit code 3, message mentions `--push-receipt` or `FIRMSAFE_LEDGER_TOKEN` | Receipt sync was requested without the required flag, token or endpoint. | Set `--push-receipt`, `--endpoint` (or `FIRMSAFE_LEDGER_URL`) and `FIRMSAFE_LEDGER_TOKEN`. |
 | Exit code 4, message mentions `Ledger API` | The ledger endpoint returned an error, redirected to another host, or was unreachable. | Check the endpoint and token, or run again later. Nothing is retried or sent to another host. |
-| Every module is suppressed | Too few contributors or too few large Tier 2 pull requests in the window. | Scan a longer window, for example `--days 180`, or check that the Tier 2 patterns match your directories. |
+| Every module is suppressed | Too few contributors or too few large critical code path pull requests in the window. | Scan a longer window, for example `--days 180`, or check that the critical code path patterns match your directories. |
 | Exit code 2 | The export failed verification. This indicates a bug. | Report it, with the rule name from the failure line. |
-| Exit code 2, failure line names `RULE_FORBIDDEN_DIFF_OR_CODE` and a module path | A module path holds text the verifier treats as code, such as a semicolon or a brace that is not part of a route placeholder. | A folder may be named after code, for example `{}` or `{{name}}`. | List Tier 2 paths in a `COGNITIVE.md` that do not include that folder. A scan with `--heuristic-tiers` cannot leave such a folder out. |
-| Exit code 2, failure line names `RULE_FORBIDDEN_HANDLE` | A module path starts with `@`. This happens when a Tier-2 module is an npm scope folder or sits directly inside one at the repository root, for example `@acme/billing`. | When the scope folder is nested, name the folder below it in a `COGNITIVE.md` Tier-2 pattern, for example `packages/@acme/billing/invoices/**`. When the scope folder is at the repository root, no pattern avoids this, because every module under it starts with `@`. |
+| Exit code 2, failure line names `RULE_FORBIDDEN_DIFF_OR_CODE` and a module path | A module path holds text the verifier treats as code, such as a semicolon or a brace that is not part of a route placeholder. | A folder may be named after code, for example `{}` or `{{name}}`. | List critical code paths in a `COGNITIVE.md` that do not include that folder. A scan with `--heuristic-critical-paths` cannot leave such a folder out. |
+| Exit code 2, failure line names `RULE_FORBIDDEN_HANDLE` | A module path starts with `@`. This happens when a critical code path module is an npm scope folder or sits directly inside one at the repository root, for example `@acme/billing`. | When the scope folder is nested, name the folder below it in a `COGNITIVE.md` critical code path pattern, for example `packages/@acme/billing/invoices/**`. When the scope folder is at the repository root, no pattern avoids this, because every module under it starts with `@`. |
 
 ## Development
 

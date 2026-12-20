@@ -36,16 +36,16 @@ from firmsafe.models import (
     ReviewEvent,
     SafeComplianceConfig,
     ThresholdsConfig,
-    TierRule,
+    CriticalPathRule,
     YoursIPHygieneConfig,
 )
 
-# Bases of the Tier-2 paths a heuristic scan finds in the repository itself.
+# Bases of the critical code paths a heuristic scan finds in the repository itself.
 DISCOVERY_BASES = frozenset({BASIS_CODEOWNERS, BASIS_BRANCH_RULE, BASIS_FILE_TREE})
-from firmsafe.policy import MAX_POLICY_BYTES, make_tier_rule
+from firmsafe.policy import MAX_POLICY_BYTES, make_critical_path_rule
 from firmsafe.privacy import EphemeralPseudonymizer
 
-CHECKPOINT_SCHEMA_VERSION = "0.2.0-checkpoint"
+CHECKPOINT_SCHEMA_VERSION = "0.3.0-checkpoint"
 CHECKPOINT_KEYS = frozenset(
     {
         "schema_version",
@@ -58,7 +58,7 @@ CHECKPOINT_KEYS = frozenset(
         "pending",
         "records",
         "analyzed",
-        "tier_two",
+        "critical_path_prs",
         "skipped",
         "pseudonymizer_key",
     }
@@ -101,7 +101,7 @@ class CheckpointState:
     pending: tuple[PendingPR, ...]
     records: tuple[PullRequestRecord, ...]
     analyzed: int
-    tier_two: int
+    critical_path_prs: int
     skipped: int
     key: bytes
     provider: str = "github"
@@ -133,13 +133,13 @@ def _policy_mapping(policy: CognitivePolicy) -> dict[str, Any]:
             "large_pr_net_loc": policy.thresholds.large_pr_net_loc,
             "fast_approval_minutes": policy.thresholds.fast_approval_minutes,
         },
-        "tier_2_rules": [
+        "critical_path_rules": [
             {
                 "raw_pattern": rule.raw_pattern,
                 "basis": rule.basis,
                 "ignore_case": rule.ignore_case,
             }
-            for rule in policy.tier_2_rules
+            for rule in policy.critical_path_rules
         ],
         "exclusions": {
             "bot_authors": list(policy.exclusions.bot_authors),
@@ -204,11 +204,11 @@ def policy_fingerprint(policy: CognitivePolicy) -> str:
     return _sha256_hex("firmsafe-checkpoint-policy:v1:" + canonical)
 
 
-def _fingerprint_without_tier_2_rules(policy: CognitivePolicy) -> str:
-    # A policy must have at least one Tier-2 path, so the rules are left out
+def _fingerprint_without_critical_path_rules(policy: CognitivePolicy) -> str:
+    # A policy must have at least one critical code path, so the rules are left out
     # of the mapping here instead of removed from the policy.
     mapping = _policy_fingerprint_mapping(policy)
-    del mapping["tier_2_rules"]
+    del mapping["critical_path_rules"]
     canonical = json.dumps(mapping, sort_keys=True, separators=(",", ":"))
     return _sha256_hex("firmsafe-checkpoint-policy:v1:" + canonical)
 
@@ -221,7 +221,7 @@ def _restored_policy_matches(
     """Whether a restored policy is the policy the scan was given.
 
     Outside heuristic mode both must be the same policy. A heuristic scan
-    widens its Tier-2 paths with what it finds in the repository (CODEOWNERS,
+    widens its critical code paths with what it finds in the repository (CODEOWNERS,
     branch rules, the file tree), so there every other setting must be the
     same, every requested path must be present and each further path must
     carry a basis from that discovery. What the discovery found cannot be
@@ -229,16 +229,16 @@ def _restored_policy_matches(
     """
     if requested_policy.policy_mode != "heuristic":
         return policy_fingerprint(effective) == requested_fingerprint
-    if _fingerprint_without_tier_2_rules(effective) != _fingerprint_without_tier_2_rules(
+    if _fingerprint_without_critical_path_rules(effective) != _fingerprint_without_critical_path_rules(
         requested_policy
     ):
         return False
 
-    def key(rule: TierRule) -> tuple[str, str, bool]:
+    def key(rule: CriticalPathRule) -> tuple[str, str, bool]:
         return (rule.raw_pattern, rule.basis, rule.ignore_case)
 
-    restored = {key(rule) for rule in effective.tier_2_rules}
-    wanted = {key(rule) for rule in requested_policy.tier_2_rules}
+    restored = {key(rule) for rule in effective.critical_path_rules}
+    wanted = {key(rule) for rule in requested_policy.critical_path_rules}
     further = restored - wanted
     return wanted <= restored and all(basis in DISCOVERY_BASES for _, basis, _ in further)
 
@@ -260,7 +260,7 @@ def _policy_from_mapping(
         privacy = data["privacy"]
         thresholds = data["thresholds"]
         exclusions = data["exclusions"]
-        rules = data["tier_2_rules"]
+        rules = data["critical_path_rules"]
         if not isinstance(privacy, dict) or not isinstance(thresholds, dict):
             raise ValueError
         if not isinstance(exclusions, dict):
@@ -272,7 +272,7 @@ def _policy_from_mapping(
             if not isinstance(item, dict):
                 raise ValueError
             built_rules.append(
-                make_tier_rule(
+                make_critical_path_rule(
                     item["raw_pattern"],
                     basis=item["basis"],
                     ignore_case=item["ignore_case"],
@@ -324,7 +324,7 @@ def _policy_from_mapping(
                 large_pr_net_loc=thresholds["large_pr_net_loc"],
                 fast_approval_minutes=thresholds["fast_approval_minutes"],
             ),
-            tier_2_rules=tuple(built_rules),
+            critical_path_rules=tuple(built_rules),
             exclusions=ExclusionsConfig(
                 bot_authors=string_tuple(exclusions["bot_authors"]),
                 generated_and_lockfiles=string_tuple(exclusions["generated_and_lockfiles"]),
@@ -625,7 +625,7 @@ def serialize_checkpoint(state: CheckpointState) -> dict[str, Any]:
         "pending": [_pending_to_mapping(item) for item in state.pending],
         "records": [_record_to_mapping(item) for item in state.records],
         "analyzed": state.analyzed,
-        "tier_two": state.tier_two,
+        "critical_path_prs": state.critical_path_prs,
         "skipped": state.skipped,
         "pseudonymizer_key": state.key.hex(),
     }
@@ -682,21 +682,21 @@ def deserialize_checkpoint(
         pending = tuple(_pending_from_mapping(item) for item in pending_raw)
         records = tuple(_record_from_mapping(item) for item in records_raw)
         analyzed = _count(data["analyzed"])
-        tier_two = _count(data["tier_two"])
+        critical_path_prs = _count(data["critical_path_prs"])
         skipped = _count(data["skipped"])
         if phase == "discover":
-            if pending or records or analyzed or tier_two or skipped:
+            if pending or records or analyzed or critical_path_prs or skipped:
                 raise PolicyConfigError("checkpoint file is invalid")
         elif phase == "listing":
-            if records or analyzed or tier_two:
+            if records or analyzed or critical_path_prs:
                 raise PolicyConfigError("checkpoint file is invalid")
         else:  # fetching
-            recomputed_tier_two = sum(
+            recomputed_critical_path_prs = sum(
                 1 for record in records if record.merged_at >= metrics_cutoff
             )
-            if tier_two != recomputed_tier_two or analyzed < recomputed_tier_two:
+            if critical_path_prs != recomputed_critical_path_prs or analyzed < recomputed_critical_path_prs:
                 raise PolicyConfigError("checkpoint file is invalid")
-            tier_two = recomputed_tier_two
+            critical_path_prs = recomputed_critical_path_prs
         effective_policy = _policy_from_mapping(data["effective_policy"], requested_policy)
         if requested_policy is not None and not _restored_policy_matches(
             effective_policy, requested_policy, requested
@@ -714,7 +714,7 @@ def deserialize_checkpoint(
             pending=pending,
             records=records,
             analyzed=analyzed,
-            tier_two=tier_two,
+            critical_path_prs=critical_path_prs,
             skipped=skipped,
             key=key,
             provider=provider,

@@ -1213,7 +1213,7 @@ class GitLabProvider:
             pseudonymizer = self._pseudonymizer
             records: list[PullRequestRecord] = []
             analyzed = 0
-            tier_two = 0
+            critical_path_prs = 0
             window: list[_ListedMR] = []
             skipped = 0
             listing_page = 1
@@ -1226,7 +1226,7 @@ class GitLabProvider:
             self._pseudonymizer = pseudonymizer
             records = list(saved.records)
             analyzed = saved.analyzed
-            tier_two = sum(1 for record in records if record.merged_at >= metrics_cutoff)
+            critical_path_prs = sum(1 for record in records if record.merged_at >= metrics_cutoff)
             skipped = saved.skipped
             listing_page = saved.listing_page
             phase = saved.phase
@@ -1283,7 +1283,7 @@ class GitLabProvider:
                 ),
                 records=tuple(records),
                 analyzed=analyzed,
-                tier_two=tier_two,
+                critical_path_prs=critical_path_prs,
                 skipped=skipped,
                 key=pseudonymizer.checkpoint_key(),
                 provider="gitlab",
@@ -1401,7 +1401,7 @@ class GitLabProvider:
                 records.append(self._record(facts))
                 if item.in_metrics_window:
                     analyzed += 1
-                    tier_two += 1
+                    critical_path_prs += 1
             except ApiBudgetError:
                 if checkpoint_file is not None:
                     save_progress(
@@ -1417,7 +1417,7 @@ class GitLabProvider:
             records=tuple(records),
             total_merged_prs_analyzed=analyzed,
             bots_and_excluded_prs_skipped=skipped,
-            tier_2_merged_prs=tier_two,
+            critical_path_merged_prs=critical_path_prs,
             scanned_at=moment,
             metrics_cutoff=metrics_cutoff,
             privacy_cutoff=privacy_cutoff,

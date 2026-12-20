@@ -9,13 +9,11 @@ privacy:
 thresholds:
   large_pr_net_loc: 200
   fast_approval_minutes: 3.0
-tiers:
-  tier_2_critical:
-    paths:
-      - "src/firmsafe/**"
-      - "scripts/**"
-      - "action.yml"
-      - "requirements-action.txt"
+critical_paths:
+  - "src/firmsafe/**"
+  - "scripts/**"
+  - "action.yml"
+  - "requirements-action.txt"
 exclusions:
   bot_authors:
     - "dependabot[bot]"
@@ -26,7 +24,7 @@ exclusions:
 This is the policy that `firmsafe` applies to its own repository. It is also
 the example to copy with `firmsafe init-policy`.
 
-## Tier 2: critical code
+## Critical code paths
 
 Changes to the following paths need a review that is more than an approval.
 
@@ -47,13 +45,13 @@ Changes to the following paths need a review that is more than an approval.
 - Pair programming counts as review. Add the `paired` label, or add a
   `Co-authored-by:` trailer that names the person you paired with.
 
-## Files that are not reviewed as Tier 2
+## Files that are not reviewed as critical code paths
 
 Lockfiles and generated files are ignored, using the default list that
 firmsafe applies when `exclusions.generated_and_lockfiles` is omitted.
 Pull requests from `dependabot[bot]` and `renovate[bot]` are skipped.
 
-## Lower-risk tiers
+## Other code
 
 Documentation (`README.md`, `SPEC.md`, `AGENTS.md`, this file) and the test
 suite are ordinary review work. firmsafe does not measure them.
