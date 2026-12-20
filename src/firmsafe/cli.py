@@ -77,19 +77,17 @@ policy_owner: "platform-team" # Team that maintains this policy. Use a team name
 window_days: 90 # Scan window in days. --days overrides it.
 privacy:
   min_distinct_contributors_k: 3 # A module needs at least this many distinct people before any number is shown. Cannot go below 3.
-  min_large_prs_n: 3 # A module needs at least this many large Tier 2 pull requests. Cannot go below 3.
+  min_large_prs_n: 3 # A module needs at least this many large critical code path pull requests. Cannot go below 3.
   contributor_window_days: 180 # Days looked back to count contributors. Cannot go below 90.
 thresholds:
   large_pr_net_loc: 200 # Added plus deleted lines in one module that make a pull request large.
   fast_approval_minutes: 3.0 # An uncommented approval within this many minutes counts as fast.
-tiers:
-  tier_2_critical:
-    paths:
-      # Critical directories. Put specific patterns before broad ones.
-      # "*" matches a file name, "**" matches any number of folders, and a trailing "/**" means the whole folder.
-      - "services/billing/**"
-      - "services/auth/**"
-      - "db/migrations/**"
+critical_paths:
+  # Critical code path directories. Put specific patterns before broad ones.
+  # "*" matches a file name, "**" matches any number of folders, and a trailing "/**" means the whole folder.
+  - "services/billing/**"
+  - "services/auth/**"
+  - "db/migrations/**"
 exclusions:
   bot_authors:
     - "dependabot[bot]"
@@ -152,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--policy", default=DEFAULT_POLICY_PATH, help="path to the policy file")
     scan.add_argument(
-        "--heuristic-tiers",
+        "--heuristic-critical-paths",
         action="store_true",
         help="scan without a policy file, using what the repository declares, its file tree and folder keywords",
     )
@@ -222,7 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--repo", default=None, help="OWNER/REPO or GitLab project path")
     check.add_argument("--policy", default=DEFAULT_POLICY_PATH, help="path to the policy file")
     check.add_argument(
-        "--heuristic-tiers",
+        "--heuristic-critical-paths",
         action="store_true",
         help="check without a policy file, using what the repository declares, its file tree and folder keywords",
     )
@@ -453,12 +451,12 @@ def _cmd_init_policy(args: argparse.Namespace) -> int:
         target.write_text(INIT_POLICY_TEMPLATE, encoding="utf-8")
     except OSError as error:
         return _fail_config(f"cannot write {args.output}: {error.strerror or error}")
-    print(f"[FIRMSAFE-INIT] wrote {args.output}; edit tier_2_critical.paths", file=sys.stderr, flush=True)
+    print(f"[FIRMSAFE-INIT] wrote {args.output}; edit critical_paths", file=sys.stderr, flush=True)
     return EXIT_OK
 
 
 def _load_policy(path: str, heuristic: bool) -> tuple[CognitivePolicy | None, int | None]:
-    """Load the policy. With --heuristic-tiers, a missing or invalid policy falls back."""
+    """Load the policy. With --heuristic-critical-paths, a missing or invalid policy falls back."""
     try:
         return load_policy(path), None
     except PolicyConfigError as error:
@@ -466,7 +464,7 @@ def _load_policy(path: str, heuristic: bool) -> tuple[CognitivePolicy | None, in
             return None, _fail_config(f"policy {path} could not be used: {error}")
         print(
             f"[FIRMSAFE-CONFIG] policy {path} could not be used ({error}); "
-            "scanning with built-in patterns because --heuristic-tiers is set",
+            "scanning with built-in patterns because --heuristic-critical-paths is set",
             file=sys.stderr,
             flush=True,
         )
@@ -474,7 +472,7 @@ def _load_policy(path: str, heuristic: bool) -> tuple[CognitivePolicy | None, in
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    policy, failure = _load_policy(args.policy, args.heuristic_tiers)
+    policy, failure = _load_policy(args.policy, args.heuristic_critical_paths)
     if failure is not None:
         return failure
     if policy is None:
@@ -688,7 +686,7 @@ def _write_check_outputs(
         records=(),
         total_merged_prs_analyzed=0,
         bots_and_excluded_prs_skipped=0,
-        tier_2_merged_prs=0,
+        critical_path_merged_prs=0,
         scanned_at=now,
         metrics_cutoff=metrics_cutoff,
         privacy_cutoff=privacy_cutoff,
@@ -769,7 +767,7 @@ def _write_check_outputs(
 
 
 def _cmd_check_pr(args: argparse.Namespace) -> int:
-    policy, failure = _load_policy(args.policy, args.heuristic_tiers)
+    policy, failure = _load_policy(args.policy, args.heuristic_critical_paths)
     if failure is not None:
         return failure
     if policy is None:
@@ -920,7 +918,7 @@ def _latest_receipt_modules_all_suppressed(bundle: dict) -> bool:
     oversight = lanes.get("oversight")
     if not isinstance(oversight, dict):
         return False
-    modules = oversight.get("tier_2_modules")
+    modules = oversight.get("critical_path_modules")
     if not isinstance(modules, list) or not modules:
         return False
     suppressed = {"SUPPRESSED_K_ANONYMITY", "SUPPRESSED_LOW_SAMPLE"}

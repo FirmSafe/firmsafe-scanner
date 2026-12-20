@@ -11,10 +11,10 @@ import pytest
 from conftest import make_file
 
 from firmsafe import policy
-from firmsafe.models import BASIS_CODEOWNERS, BASIS_KEYWORD, PolicyConfigError, PrivacyConfig, ThresholdsConfig, TierRule
+from firmsafe.models import BASIS_CODEOWNERS, BASIS_KEYWORD, PolicyConfigError, PrivacyConfig, ThresholdsConfig, CriticalPathRule
 from firmsafe.policy import (
     DEFAULT_GENERATED_AND_LOCKFILES,
-    DEFAULT_HEURISTIC_TIER2_PATTERNS,
+    DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS,
     ROOT_MODULE,
     assign_module,
     branch_rule_paths,
@@ -27,7 +27,7 @@ from firmsafe.policy import (
     heuristic_policy,
     is_excluded,
     load_policy,
-    make_tier_rule,
+    make_critical_path_rule,
     normalize_posix_path,
     parse_policy_text,
     drop_broad_declared_rules,
@@ -144,69 +144,69 @@ def test_normalize_posix_path_rejects_empty_and_line_breaks(bad):
 
 
 def test_static_prefix_wins():
-    assert make_tier_rule("services/billing/**").static_prefix == "services/billing"
-    assert make_tier_rule("db/**/migration.sql").static_prefix == "db"
-    assert make_tier_rule("db/migrations/**").static_prefix == "db/migrations"
-    assert make_tier_rule("**/migrations/**").static_prefix is None
-    assert make_tier_rule("*.sql").static_prefix is None
+    assert make_critical_path_rule("services/billing/**").static_prefix == "services/billing"
+    assert make_critical_path_rule("db/**/migration.sql").static_prefix == "db"
+    assert make_critical_path_rule("db/migrations/**").static_prefix == "db/migrations"
+    assert make_critical_path_rule("**/migrations/**").static_prefix is None
+    assert make_critical_path_rule("*.sql").static_prefix is None
     # A trailing file name is never part of the module.
-    assert make_tier_rule("src/firmsafe/verify_export.py").static_prefix == "src/firmsafe"
-    assert make_tier_rule("action.yml").static_prefix is None
-    assert make_tier_rule("services/*/*.py").static_prefix == "services"
+    assert make_critical_path_rule("src/firmsafe/verify_export.py").static_prefix == "src/firmsafe"
+    assert make_critical_path_rule("action.yml").static_prefix is None
+    assert make_critical_path_rule("services/*/*.py").static_prefix == "services"
 
 
 def test_module_path_from_static_prefix():
-    rules = (make_tier_rule("services/billing/**"),)
+    rules = (make_critical_path_rule("services/billing/**"),)
     assert assign_module("services/billing/a.py", rules) == "services/billing"
     assert assign_module("services/billing/x/y.py", rules) == "services/billing"
 
 
 def test_module_path_from_matched_file_when_pattern_starts_with_wildcard():
-    rules = (make_tier_rule("**/migrations/**"),)
+    rules = (make_critical_path_rule("**/migrations/**"),)
     assert assign_module("apps/core/migrations/001.sql", rules) == "apps/core/migrations"
     assert assign_module("migrations/001.sql", rules) == "migrations"
 
 
 def test_declared_wildcard_pattern_takes_the_last_matching_run_of_folders():
-    rule = (make_tier_rule("**/migrations/**", BASIS_CODEOWNERS),)
+    rule = (make_critical_path_rule("**/migrations/**", BASIS_CODEOWNERS),)
     assert assign_module("migrations/foo/migrations/001.sql", rule) == "migrations/foo/migrations"
     assert assign_module("migrations/001.sql", rule) == "migrations"
-    nested = (make_tier_rule("**/core/api/**", BASIS_CODEOWNERS),)
+    nested = (make_critical_path_rule("**/core/api/**", BASIS_CODEOWNERS),)
     assert assign_module("apps/core/api/v2/core/api/x.py", nested) == "apps/core/api/v2/core/api"
 
 
 def test_keyword_rule_keeps_the_first_folder_with_the_keyword():
-    rules = tuple(make_tier_rule(p, "KEYWORD") for p in DEFAULT_HEURISTIC_TIER2_PATTERNS)
+    rules = tuple(make_critical_path_rule(p, "KEYWORD") for p in DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS)
     assert assign_module("services/billing/x/billing/y.py", rules) == "services/billing"
     assert assign_module("billing/billing/a.py", rules) == "billing"
 
 
 def test_root_file_maps_to_root_module():
-    rules = (make_tier_rule("*.sql"),)
+    rules = (make_critical_path_rule("*.sql"),)
     assert assign_module("schema.sql", rules) == ROOT_MODULE
     assert ROOT_MODULE == "_root"
 
 
 def test_pattern_without_a_plain_directory_uses_the_file_directory():
-    assert assign_module("apps/schema.sql", (make_tier_rule("**/*.sql"),)) == "apps"
-    assert assign_module("db/v2/schema.sql", (make_tier_rule("**/*.sql"),)) == "db/v2"
-    assert assign_module("schema.sql", (make_tier_rule("**/*.sql"),)) == ROOT_MODULE
-    assert assign_module("src/a.py", (make_tier_rule("**"),)) == "src"
-    assert assign_module("src/firmsafe/a.py", (make_tier_rule("**"),)) == "src/firmsafe"
-    assert assign_module("a.py", (make_tier_rule("**"),)) == ROOT_MODULE
+    assert assign_module("apps/schema.sql", (make_critical_path_rule("**/*.sql"),)) == "apps"
+    assert assign_module("db/v2/schema.sql", (make_critical_path_rule("**/*.sql"),)) == "db/v2"
+    assert assign_module("schema.sql", (make_critical_path_rule("**/*.sql"),)) == ROOT_MODULE
+    assert assign_module("src/a.py", (make_critical_path_rule("**"),)) == "src"
+    assert assign_module("src/firmsafe/a.py", (make_critical_path_rule("**"),)) == "src/firmsafe"
+    assert assign_module("a.py", (make_critical_path_rule("**"),)) == ROOT_MODULE
 
 
 def test_module_path_is_always_a_directory():
-    rule = (make_tier_rule("src/firmsafe/verify_export.py"),)
+    rule = (make_critical_path_rule("src/firmsafe/verify_export.py"),)
     assert assign_module("src/firmsafe/verify_export.py", rule) == "src/firmsafe"
-    rule = (make_tier_rule("action.yml"),)
+    rule = (make_critical_path_rule("action.yml"),)
     assert assign_module("action.yml", rule) == ROOT_MODULE
-    assert assign_module("db/action.yml", (make_tier_rule("**/action.yml"),)) == "db"
-    assert assign_module("db/v1/action.yml", (make_tier_rule("**/action.yml"),)) == "db/v1"
+    assert assign_module("db/action.yml", (make_critical_path_rule("**/action.yml"),)) == "db"
+    assert assign_module("db/v1/action.yml", (make_critical_path_rule("**/action.yml"),)) == "db/v1"
 
 
 def test_heuristic_module_path_uses_first_keyword_directory():
-    rules = tuple(make_tier_rule(p) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS)
+    rules = tuple(make_critical_path_rule(p) for p in DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS)
     assert assign_module("services/billing/stripe/charge.py", rules) == "services/billing"
     assert assign_module("auth/jwt.py", rules) == "auth"
     assert assign_module("services/billing2/a.py", rules) == "services/billing2"
@@ -214,7 +214,7 @@ def test_heuristic_module_path_uses_first_keyword_directory():
 
 
 def test_folder_keywords_match_in_any_letter_case_and_keep_the_spelling_of_the_repository():
-    rules = heuristic_policy().tier_2_rules
+    rules = heuristic_policy().critical_path_rules
     assert assign_module("src/Shop/Component/Payment/Controller/CaptureController.php", rules) == (
         "src/Shop/Component/Payment"
     )
@@ -234,31 +234,31 @@ def test_folder_keywords_match_in_any_letter_case_and_keep_the_spelling_of_the_r
 
 def test_only_the_built_in_keywords_match_in_any_letter_case():
     # A pattern from a policy file or a declaration matches as it is written.
-    explicit = (make_tier_rule("services/Billing/**"),)
+    explicit = (make_critical_path_rule("services/Billing/**"),)
     assert assign_module("services/Billing/a.py", explicit) == "services/Billing"
     assert assign_module("services/billing/a.py", explicit) is None
-    declared = (make_tier_rule("src/Payments/**", BASIS_CODEOWNERS),)
+    declared = (make_critical_path_rule("src/Payments/**", BASIS_CODEOWNERS),)
     assert assign_module("src/payments/a.py", declared) is None
-    wildcard = (make_tier_rule("**/Migrations/**", BASIS_CODEOWNERS),)
+    wildcard = (make_critical_path_rule("**/Migrations/**", BASIS_CODEOWNERS),)
     assert assign_module("db/migrations/001.sql", wildcard) is None
     assert assign_module("db/Migrations/001.sql", wildcard) == "db/Migrations"
     # A keyword rule built without the flag stays case-sensitive, like every other rule.
-    plain = tuple(make_tier_rule(p, BASIS_KEYWORD) for p in DEFAULT_HEURISTIC_TIER2_PATTERNS)
+    plain = tuple(make_critical_path_rule(p, BASIS_KEYWORD) for p in DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS)
     assert assign_module("src/Shop/Component/Payment/x.php", plain) is None
     assert assign_module("src/Shop/Component/payment/x.py", plain) == "src/Shop/Component/payment"
 
 
 def test_keyword_rules_say_that_they_ignore_letter_case():
-    keywords = heuristic_policy().tier_2_rules
+    keywords = heuristic_policy().critical_path_rules
     assert all(rule.basis == BASIS_KEYWORD and rule.ignore_case is True for rule in keywords)
     assert all(rule.regex.flags & re.IGNORECASE and rule.regex.flags & re.ASCII for rule in keywords)
-    literal = make_tier_rule("services/billing/**")
+    literal = make_critical_path_rule("services/billing/**")
     assert literal.ignore_case is False and not literal.regex.flags & re.IGNORECASE
     pattern = re.compile("^a/.+$")
     with pytest.raises(ValueError, match="ignore_case"):
-        TierRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case=True)
+        CriticalPathRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case=True)
     with pytest.raises(ValueError, match="ignore_case"):
-        TierRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case="yes")
+        CriticalPathRule(raw_pattern="a/**", static_prefix="a", regex=pattern, ignore_case="yes")
     with pytest.raises(PolicyConfigError, match="ignore_case"):
         compile_glob("**/*auth*/**", "yes")
     # One pattern, two spellings of the flag: both are compiled and kept apart.
@@ -267,12 +267,12 @@ def test_keyword_rules_say_that_they_ignore_letter_case():
 
 
 def test_first_matching_rule_decides():
-    rules = (make_tier_rule("services/billing/gateway/**"), make_tier_rule("services/billing/**"))
+    rules = (make_critical_path_rule("services/billing/gateway/**"), make_critical_path_rule("services/billing/**"))
     assert assign_module("services/billing/gateway/x.py", rules) == "services/billing/gateway"
     assert assign_module("services/billing/other.py", rules) == "services/billing"
 
 
-def test_exclusions_run_before_tier2_matching():
+def test_exclusions_run_before_critical_path_matching():
     assert is_excluded("services/billing/package-lock.json", DEFAULT_GENERATED_AND_LOCKFILES)
     assert is_excluded("package-lock.json", DEFAULT_GENERATED_AND_LOCKFILES)
     assert is_excluded("web/static/app.min.js", DEFAULT_GENERATED_AND_LOCKFILES)
@@ -286,7 +286,7 @@ def test_group_files_by_module_applies_exclusions_first():
         {
             "spec_version": "0.1",
             "policy_owner": "team",
-            "tiers": {"tier_2_critical": {"paths": ["services/**"]}},
+            "critical_paths": ["services/**"],
         }
     )
     files = (
@@ -356,11 +356,9 @@ privacy:
 thresholds:
   large_pr_net_loc: 150
   fast_approval_minutes: 2.5
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
-      - "db/migrations/**"
+critical_paths:
+  - "services/billing/**"
+  - "db/migrations/**"
 exclusions:
   bot_authors:
     - "dependabot[bot]"
@@ -385,15 +383,15 @@ def test_parse_policy_text_reads_every_key():
     assert pol.thresholds.fast_approval_minutes == 2.5
     assert pol.exclusions.bot_authors == ("dependabot[bot]",)
     assert pol.exclusions.generated_and_lockfiles == ("**/package-lock.json",)
-    assert pol.tier_2_rules[0].static_prefix == "services/billing"
-    assert pol.tier_2_rules[1].static_prefix == "db/migrations"
+    assert pol.critical_path_rules[0].static_prefix == "services/billing"
+    assert pol.critical_path_rules[1].static_prefix == "db/migrations"
     assert pol.contributor_window_days == 270
 
 
 def test_parse_policy_text_applies_defaults_when_keys_are_omitted():
     pol = parse_policy_text(
-        '---\nspec_version: "0.1"\npolicy_owner: "team"\ntiers:\n  tier_2_critical:\n'
-        '    paths:\n      - "src/**"\n---\n'
+        '---\nspec_version: "0.1"\npolicy_owner: "team"\n'
+        'critical_paths:\n  - "src/**"\n---\n'
     )
     assert pol.window_days == 90
     assert pol.privacy == PrivacyConfig()
@@ -418,15 +416,15 @@ def test_parse_policy_text_rejects_thresholds_below_floor():
         '# no front matter\n',
         'spec_version: "0.1"\n',
         '---\nspec_version: "0.1"\n',  # never closed
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\ntiers:\n  tier_2_critical:\n    paths: []\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\n---\n',  # tiers missing
-        '---\nspec_version: "0.1"\ntiers:\n  tier_2_critical:\n    paths: ["a/**"]\n---\n',
-        '---\nspec_version: "0.2"\npolicy_owner: "t"\ntiers:\n  tier_2_critical:\n    paths: ["a/**"]\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\ntiers:\n  tier_2_critical:\n    paths: ["foo**bar"]\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\ntiers:\n  tier_2_critical:\n    paths: [""]\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\ntiers:\n  tier_2_critical:\n    paths: "a/**"\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\nwindow_days: 0\ntiers:\n  tier_2_critical:\n    paths: ["a/**"]\n---\n',
-        '---\nspec_version: "0.1"\npolicy_owner: "t"\nwindow_days: true\ntiers:\n  tier_2_critical:\n    paths: ["a/**"]\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\ncritical_paths: []\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\n---\n',  # critical_paths missing
+        '---\nspec_version: "0.1"\ncritical_paths: ["a/**"]\n---\n',
+        '---\nspec_version: "0.2"\npolicy_owner: "t"\ncritical_paths: ["a/**"]\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\ncritical_paths: ["foo**bar"]\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\ncritical_paths: [""]\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\ncritical_paths: "a/**"\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\nwindow_days: 0\ncritical_paths: ["a/**"]\n---\n',
+        '---\nspec_version: "0.1"\npolicy_owner: "t"\nwindow_days: true\ncritical_paths: ["a/**"]\n---\n',
         "---\nspec_version: [unbalanced\n---\n",
         "---\n- list\n---\n",
         "---\nanchor: &a {x: 1}\nother: *a\n---\n",
@@ -451,8 +449,8 @@ def test_load_policy_missing_file_is_a_config_error():
 def test_heuristic_policy_matches_readme_patterns():
     pol = heuristic_policy()
     assert pol.policy_mode == "heuristic"
-    assert len(pol.tier_2_rules) == len(DEFAULT_HEURISTIC_TIER2_PATTERNS) == 9
-    assert all(rule.static_prefix is None for rule in pol.tier_2_rules)
+    assert len(pol.critical_path_rules) == len(DEFAULT_HEURISTIC_CRITICAL_PATH_PATTERNS) == 9
+    assert all(rule.static_prefix is None for rule in pol.critical_path_rules)
     assert pol.exclusions.generated_and_lockfiles == DEFAULT_GENERATED_AND_LOCKFILES
     assert pol.window_days == 90
     assert pol.contributor_window_days == 180
@@ -461,7 +459,7 @@ def test_heuristic_policy_matches_readme_patterns():
 
 def test_dogfood_policy_loads_and_buckets_real_paths():
     pol = load_policy(REPO_ROOT / "COGNITIVE.md")
-    rules = pol.tier_2_rules
+    rules = pol.critical_path_rules
     assert pol.policy_owner == "firmsafe-maintainers"
     assert assign_module("src/firmsafe/privacy.py", rules) == "src/firmsafe"
     assert assign_module("scripts/verify_export.py", rules) == "scripts"
@@ -692,7 +690,7 @@ def test_whole_folders_come_only_from_workflows_kubernetes_helm_and_migrations()
     assert found[0] == ".github/workflows" and found[-1].count("/") == 1  # shallowest first
 
 
-def test_deployment_and_infrastructure_files_are_tier2_by_themselves():
+def test_deployment_and_infrastructure_files_are_critical_path_by_themselves():
     assert structural_files(TREE) == (
         "Dockerfile",
         "apps/api/Dockerfile.deny",
@@ -707,7 +705,7 @@ def test_deployment_and_infrastructure_files_are_tier2_by_themselves():
     # A single file belongs to the module of the folder that contains it.
     assert by_pattern["apps/api/Dockerfile.prod"].static_prefix == "apps/api"
     assert assign_module("apps/api/Dockerfile.prod", rules) == "apps/api"
-    # ...and does not make the rest of that folder Tier 2.
+    # ...and does not make the rest of that folder a critical code path.
     assert assign_module("apps/api/v2/handlers/auth.py", rules) is None
     assert assign_module("deploy/deploy.sh", rules) is None
     assert assign_module("infra/modules/x/other.py", rules) is None
@@ -812,7 +810,7 @@ def test_declared_rules_are_capped_once_across_all_sources():
         tree_paths=("x",),
         tree_complete=True,
     )
-    declared = [rule for rule in widened.tier_2_rules if rule.basis == "CODEOWNERS"]
+    declared = [rule for rule in widened.critical_path_rules if rule.basis == "CODEOWNERS"]
     assert len(declared) == policy.MAX_DECLARED_RULES
     assert [rule.raw_pattern for rule in declared][:2] == ["dir0000/**", "dir0001/**"]
     assert all(rule.raw_pattern.startswith(("dir", "box", "pkg")) for rule in declared)
@@ -820,7 +818,7 @@ def test_declared_rules_are_capped_once_across_all_sources():
 
 def test_declared_measuring_is_bounded(monkeypatch):
     tree = [f"z{i}" for i in range(100)]
-    rules = tuple(make_tier_rule(f"**/never{i}/x", "CODEOWNERS") for i in range(500))
+    rules = tuple(make_critical_path_rule(f"**/never{i}/x", "CODEOWNERS") for i in range(500))
     assert drop_broad_declared_rules(rules, tree) == rules  # 50,000 comparisons: all measured
     monkeypatch.setattr(policy, "MAX_DECLARED_COMPARISONS", 2500)
     measured = drop_broad_declared_rules(rules, tree)
@@ -834,7 +832,7 @@ def test_over_limit_trees_are_not_used_even_when_called_complete():
         widened = discovered_policy(
             base, codeowners_texts=["src/** @team\n"], tree_paths=tree, tree_complete=True
         )
-        assert widened.tier_2_rules == base.tier_2_rules
+        assert widened.critical_path_rules == base.critical_path_rules
 
 
 def test_a_manifest_file_outside_a_kubernetes_folder_is_a_single_file():
@@ -903,7 +901,7 @@ def test_declared_paths_are_dropped_without_a_usable_tree():
         branch_rules=[{"type": "file_path_restriction", "parameters": {"restricted_file_paths": ["lib/"]}}],
         tree_paths=("Dockerfile", "lib/x.py"),
     )
-    assert same.tier_2_rules == base.tier_2_rules  # nothing declared, nothing structural
+    assert same.critical_path_rules == base.critical_path_rules  # nothing declared, nothing structural
     widened = discovered_policy(
         base,
         codeowners_texts=["src/payments/ @team\n"],
@@ -911,7 +909,7 @@ def test_declared_paths_are_dropped_without_a_usable_tree():
         tree_paths=("Dockerfile", "lib/x.py", "src/payments/charge.py", *FILLER),
         tree_complete=True,
     )
-    assert [(rule.raw_pattern, rule.basis) for rule in widened.tier_2_rules][:4] == [
+    assert [(rule.raw_pattern, rule.basis) for rule in widened.critical_path_rules][:4] == [
         ("src/payments/**", "CODEOWNERS"),
         ("lib/**", "BRANCH_RULE"),
         ("Dockerfile", "FILE_TREE"),
@@ -929,23 +927,23 @@ def test_discovered_policy_orders_declared_then_structural_then_keyword():
         tree_paths=tree,
         tree_complete=True,
     )
-    bases = [rule.basis for rule in widened.tier_2_rules]
+    bases = [rule.basis for rule in widened.critical_path_rules]
     assert bases[:2] == ["CODEOWNERS", "BRANCH_RULE"]
     assert bases[2] == "FILE_TREE" and bases[3:].count("FILE_TREE") == 0
     assert set(bases[3:]) == {"KEYWORD"} and len(bases[3:]) == 9
     assert widened.policy_mode == "heuristic" and widened.privacy == base.privacy
-    assert [rule.raw_pattern for rule in widened.tier_2_rules][:3] == ["src/**", "lib/**", ".github/workflows/**"]
-    assert assign_module("services/auth/jwt.py", widened.tier_2_rules) == "services/auth"
-    assert assign_module("src/auth/jwt.py", widened.tier_2_rules) == "src"
+    assert [rule.raw_pattern for rule in widened.critical_path_rules][:3] == ["src/**", "lib/**", ".github/workflows/**"]
+    assert assign_module("services/auth/jwt.py", widened.critical_path_rules) == "services/auth"
+    assert assign_module("src/auth/jwt.py", widened.critical_path_rules) == "src"
 
 
 def test_discovery_never_changes_an_explicit_policy():
     explicit = load_policy(REPO_ROOT / "COGNITIVE.md")
     same = discovered_policy(explicit, ["* @all\n"], [], ["Dockerfile"])
     assert same is explicit
-    assert all(rule.basis == "COGNITIVE_MD" for rule in explicit.tier_2_rules)
+    assert all(rule.basis == "COGNITIVE_MD" for rule in explicit.critical_path_rules)
     with pytest.raises(PolicyConfigError):
-        dataclasses.replace(explicit, tier_2_rules=(make_tier_rule("x/**", "FILE_TREE"),))
+        dataclasses.replace(explicit, critical_path_rules=(make_critical_path_rule("x/**", "FILE_TREE"),))
 
 
 def test_pseudonymizer_key_is_32_random_bytes():

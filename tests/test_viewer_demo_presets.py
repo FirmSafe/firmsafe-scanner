@@ -94,7 +94,7 @@ def test_fintech_story_arc():
         yours = document["lanes"]["yours_ip_hygiene"]
         assert yours["findings"][0]["rule_id"] == "COPYLEFT_DENY"
         assert yours["findings"][0]["spdx_id"] == "AGPL-3.0-only"
-        ledger = document["lanes"]["oversight"]["tier_2_modules"][0]
+        ledger = document["lanes"]["oversight"]["critical_path_modules"][0]
         assert ledger["module_path"] == "src/payments/ledger"
         assert ledger["zero_comment_approval_rate"] == 0.385
         assert ledger["fast_uncommented_approval_rate"] == 0.154
@@ -109,9 +109,9 @@ def test_fintech_story_arc():
         assert safe["files_evaluated_by_llm"] == 4
         skipped_ratio = (safe["files_triaged"] - safe["files_evaluated_by_llm"]) / safe["files_triaged"]
         assert round(skipped_ratio * 100) == 81
-        ledger = document["lanes"]["oversight"]["tier_2_modules"][0]
+        ledger = document["lanes"]["oversight"]["critical_path_modules"][0]
         assert ledger["risk_flag"] != "HIGH_REVIEW_COMPRESSION"
-        modules = {item["module_path"]: item for item in document["lanes"]["oversight"]["tier_2_modules"]}
+        modules = {item["module_path"]: item for item in document["lanes"]["oversight"]["critical_path_modules"]}
         assert modules["infra/kms"]["status"] == "SUPPRESSED_K_ANONYMITY"
         assert modules["src/webhooks"]["status"] == "SUPPRESSED_K_ANONYMITY"
 
@@ -166,7 +166,7 @@ def test_diligence_story_arc():
         continuity = document["lanes"]["oversight"]["diligence_continuity"]
         assert continuity is not None
         assert continuity["single_maintainer_module_count"] == 3
-        assert continuity["unowned_tier2_module_count"] == 2
+        assert continuity["unowned_critical_path_module_count"] == 2
         assert set(continuity["modules_by_concentration_bucket"]) == {
             "under_50_pct",
             "50_to_79_pct",

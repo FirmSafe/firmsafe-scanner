@@ -34,15 +34,15 @@ def valid_export() -> dict:
         "repo_overview": {
             "total_merged_prs_analyzed": 312,
             "bots_and_excluded_prs_skipped": 74,
-            "tier_2_merged_prs": 43,
-            "tier_2_pr_share_pct": 13.8,
+            "critical_path_merged_prs": 43,
+            "critical_path_pr_share_pct": 13.8,
         },
-        "tier_2_modules": [
+        "critical_path_modules": [
             {
                 "module_path": "services/billing",
                 "status": "REPORTED",
                 "basis": "COGNITIVE_MD",
-                "large_tier2_pr_count": 9,
+                "large_critical_path_pr_count": 9,
                 "folded_duplicate_pr_count": 4,
                 "zero_comment_approval_rate": 0.444,
                 "fast_uncommented_approval_rate": 0.222,
@@ -135,7 +135,7 @@ def test_verifier_key_sets_match_the_json_schema():
     overview = properties["repo_overview"]
     assert ve.REPO_OVERVIEW_KEYS == frozenset(overview["required"]) == frozenset(overview["properties"])
     assert overview["additionalProperties"] is False
-    suppressed, reported = properties["tier_2_modules"]["items"]["oneOf"]
+    suppressed, reported = properties["critical_path_modules"]["items"]["oneOf"]
     assert ve.SUPPRESSED_MODULE_KEYS == frozenset(suppressed["required"]) == frozenset(suppressed["properties"])
     assert suppressed["additionalProperties"] is False
     assert ve.REPORTED_MODULE_KEYS == frozenset(reported["required"]) == frozenset(reported["properties"])
@@ -146,7 +146,7 @@ def test_verifier_key_sets_match_the_json_schema():
         assert set(shape["properties"]["basis"]["enum"]) == ve.MODULE_BASES
         assert shape["properties"]["basis"]["enum"] == ["COGNITIVE_MD", "CODEOWNERS", "BRANCH_RULE", "FILE_TREE", "KEYWORD"]
     assert set(reported["properties"]["risk_flag"]["enum"]) == ve.RISK_FLAGS
-    assert reported["properties"]["large_tier2_pr_count"]["minimum"] == 3
+    assert reported["properties"]["large_critical_path_pr_count"]["minimum"] == 3
     folded = reported["properties"]["folded_duplicate_pr_count"]
     assert folded["type"] == "integer" and folded["minimum"] == 0
     assert "folded_duplicate_pr_count" not in suppressed["properties"]
@@ -174,15 +174,15 @@ def test_heuristic_export_with_no_modules_and_null_median_passes(tmp_path, capsy
     payload["repo_overview"] = {
         "total_merged_prs_analyzed": 0,
         "bots_and_excluded_prs_skipped": 0,
-        "tier_2_merged_prs": 0,
-        "tier_2_pr_share_pct": 0.0,
+        "critical_path_merged_prs": 0,
+        "critical_path_pr_share_pct": 0.0,
     }
-    payload["tier_2_modules"] = [
+    payload["critical_path_modules"] = [
         {
             "module_path": "_root",
             "status": "REPORTED",
             "basis": "KEYWORD",
-            "large_tier2_pr_count": 3,
+            "large_critical_path_pr_count": 3,
             "folded_duplicate_pr_count": 0,
             "zero_comment_approval_rate": 0,
             "fast_uncommented_approval_rate": 1,
@@ -207,18 +207,18 @@ def test_file_is_stable_across_runs_and_verifier_is_deterministic(tmp_path, caps
 
 
 POISONED = [
-    pytest.param(lambda d: d["tier_2_modules"][0].__setitem__("module_path", "services/alice@example.com"),
-                 "alice@example.com", "RULE_FORBIDDEN_EMAIL", "$.tier_2_modules[0].module_path", id="email"),
-    pytest.param(lambda d: d["tier_2_modules"][1].__setitem__("module_path", "@alice-billing"),
-                 "@alice", "RULE_FORBIDDEN_HANDLE", "$.tier_2_modules[1].module_path", id="handle-at-start"),
-    pytest.param(lambda d: d["tier_2_modules"][1].__setitem__("module_path", "team @alice"),
-                 "@alice", "RULE_FORBIDDEN_HANDLE", "$.tier_2_modules[1].module_path", id="handle-after-space"),
-    pytest.param(lambda d: d["tier_2_modules"][2].__setitem__("module_path", "services/" + "a1" * 20),
-                 "a1" * 20, "RULE_FORBIDDEN_HEX_DIGEST", "$.tier_2_modules[2].module_path", id="sha40"),
-    pytest.param(lambda d: d["tier_2_modules"][0].__setitem__("module_path", "@@ -1,2 +1,2 @@"), "@@ -1,2 +1,2 @@",
-                 "RULE_FORBIDDEN_DIFF_OR_CODE", "$.tier_2_modules[0].module_path", id="diff-hunk"),
-    pytest.param(lambda d: d["tier_2_modules"][2].__setitem__("large_tier2_pr_count", 1), "1",
-                 "RULE_SCHEMA_KEYS", "$.tier_2_modules[2].large_tier2_pr_count", id="leaked-number"),
+    pytest.param(lambda d: d["critical_path_modules"][0].__setitem__("module_path", "services/alice@example.com"),
+                 "alice@example.com", "RULE_FORBIDDEN_EMAIL", "$.critical_path_modules[0].module_path", id="email"),
+    pytest.param(lambda d: d["critical_path_modules"][1].__setitem__("module_path", "@alice-billing"),
+                 "@alice", "RULE_FORBIDDEN_HANDLE", "$.critical_path_modules[1].module_path", id="handle-at-start"),
+    pytest.param(lambda d: d["critical_path_modules"][1].__setitem__("module_path", "team @alice"),
+                 "@alice", "RULE_FORBIDDEN_HANDLE", "$.critical_path_modules[1].module_path", id="handle-after-space"),
+    pytest.param(lambda d: d["critical_path_modules"][2].__setitem__("module_path", "services/" + "a1" * 20),
+                 "a1" * 20, "RULE_FORBIDDEN_HEX_DIGEST", "$.critical_path_modules[2].module_path", id="sha40"),
+    pytest.param(lambda d: d["critical_path_modules"][0].__setitem__("module_path", "@@ -1,2 +1,2 @@"), "@@ -1,2 +1,2 @@",
+                 "RULE_FORBIDDEN_DIFF_OR_CODE", "$.critical_path_modules[0].module_path", id="diff-hunk"),
+    pytest.param(lambda d: d["critical_path_modules"][2].__setitem__("large_critical_path_pr_count", 1), "1",
+                 "RULE_SCHEMA_KEYS", "$.critical_path_modules[2].large_critical_path_pr_count", id="leaked-number"),
     pytest.param(lambda d: d.__setitem__("window_days", True), "true",
                  "RULE_SCHEMA_TYPE", "$.window_days", id="bool-as-int"),
     pytest.param(lambda d: d.__setitem__(STOCK_SECRET, 1), STOCK_SECRET, "RULE_SCHEMA_KEYS", "$.<unknown_key>", id="unknown-root-key"),
@@ -242,11 +242,11 @@ def test_unknown_keys_are_never_echoed_at_any_depth(tmp_path, capsys):
     cases = [
         (lambda d: d["privacy_policy"].__setitem__("alice@example.com", 1), "$.privacy_policy.<unknown_key>"),
         (lambda d: d["repo_overview"].__setitem__("@alice", 1), "$.repo_overview.<unknown_key>"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("0" * 64, 1), "$.tier_2_modules[0].<unknown_key>"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", ["alice@example.com"]), "$.tier_2_modules[0].risk_flag[0]"),
-        (lambda d: d["tier_2_modules"].append("alice@example.com"), "$.tier_2_modules[3]"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("0" * 64, 1), "$.critical_path_modules[0].<unknown_key>"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("risk_flag", ["alice@example.com"]), "$.critical_path_modules[0].risk_flag[0]"),
+        (lambda d: d["critical_path_modules"].append("alice@example.com"), "$.critical_path_modules[3]"),
         (lambda d: d.__setitem__("policy_mode", "alice@example.com"), "$.policy_mode"),
-        (lambda d: d["repo_overview"].__setitem__("tier_2_merged_prs", {"alice@example.com": 1}), "$.repo_overview.tier_2_merged_prs.<unknown_key>"),
+        (lambda d: d["repo_overview"].__setitem__("critical_path_merged_prs", {"alice@example.com": 1}), "$.repo_overview.critical_path_merged_prs.<unknown_key>"),
     ]
     for poison, expected_path in cases:
         payload = valid_export()
@@ -268,20 +268,20 @@ def test_key_with_control_character_is_reported_without_echo(tmp_path, capsys):
 
 def test_hex_digest_in_any_string_is_caught(tmp_path, capsys):
     payload = valid_export()
-    payload["tier_2_modules"][0]["risk_flag"] = "b" * 64
+    payload["critical_path_modules"][0]["risk_flag"] = "b" * 64
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
     assert run_verify.err == (
-        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HEX_DIGEST path=$.tier_2_modules[0].risk_flag\n"
+        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HEX_DIGEST path=$.critical_path_modules[0].risk_flag\n"
     )
 
 
 def test_brace_and_semicolon_are_treated_as_code(tmp_path, capsys):
     payload = valid_export()
-    payload["tier_2_modules"][0]["module_path"] = "services/billing;"
+    payload["critical_path_modules"][0]["module_path"] = "services/billing;"
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
-    assert "rule=RULE_FORBIDDEN_DIFF_OR_CODE path=$.tier_2_modules[0].module_path" in run_verify.err
+    assert "rule=RULE_FORBIDDEN_DIFF_OR_CODE path=$.critical_path_modules[0].module_path" in run_verify.err
 
 
 def test_raw_json_tricks_are_rejected(tmp_path, capsys):
@@ -338,47 +338,47 @@ def test_unlink_failure_still_fails(tmp_path, capsys, monkeypatch):
         (lambda d: d["privacy_policy"].__setitem__("min_contributors_k", True), "RULE_SCHEMA_TYPE", "$.privacy_policy.min_contributors_k"),
         (lambda d: d["privacy_policy"].__setitem__("min_contributors_k", 3.0), "RULE_SCHEMA_TYPE", "$.privacy_policy.min_contributors_k"),
         (lambda d: d["repo_overview"].__setitem__("total_merged_prs_analyzed", -1), "RULE_SCHEMA_VALUE", "$.repo_overview.total_merged_prs_analyzed"),
-        (lambda d: d["repo_overview"].__setitem__("tier_2_pr_share_pct", "13.8"), "RULE_SCHEMA_TYPE", "$.repo_overview.tier_2_pr_share_pct"),
-        (lambda d: d["repo_overview"].__setitem__("tier_2_pr_share_pct", 100.1), "RULE_SCHEMA_VALUE", "$.repo_overview.tier_2_pr_share_pct"),
-        (lambda d: d["repo_overview"].__setitem__("tier_2_pr_share_pct", True), "RULE_SCHEMA_TYPE", "$.repo_overview.tier_2_pr_share_pct"),
-        (lambda d: d.__setitem__("tier_2_modules", {"0": {}}), "RULE_SCHEMA_TYPE", "$.tier_2_modules"),
-        (lambda d: d["tier_2_modules"].__setitem__(0, "services/billing"), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0]"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("status", "REPORTED "), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].status"),
-        (lambda d: d["tier_2_modules"][0].pop("basis"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[0].basis"),
-        (lambda d: d["tier_2_modules"][1].pop("basis"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[1].basis"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("basis", "A_GUESS"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].basis"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("basis", ["CODEOWNERS"]), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].basis"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("basis", None), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].basis"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("status", "HIDDEN"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].status"),
-        (lambda d: d["tier_2_modules"][0].pop("risk_flag"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[0].risk_flag"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", 2), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].large_tier2_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", 3.0), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].large_tier2_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("large_tier2_pr_count", False), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].large_tier2_pr_count"),
-        (lambda d: d["tier_2_modules"][0].pop("folded_duplicate_pr_count"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[0].folded_duplicate_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", -1), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", True), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("folded_duplicate_pr_count", 4.0), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].folded_duplicate_pr_count"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("zero_comment_approval_rate", 1.5), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].zero_comment_approval_rate"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("zero_comment_approval_rate", "0.444"), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].zero_comment_approval_rate"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("median_last_push_to_approval_min", -0.5), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].median_last_push_to_approval_min"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("median_last_push_to_approval_min", "4.2"), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].median_last_push_to_approval_min"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", "HIGH"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].risk_flag"),
-        (lambda d: d["tier_2_modules"][1].__setitem__("median_last_push_to_approval_min", None), "RULE_SCHEMA_KEYS", "$.tier_2_modules[1].median_last_push_to_approval_min"),
-        (lambda d: d["tier_2_modules"][2].__setitem__("folded_duplicate_pr_count", 2), "RULE_SCHEMA_KEYS", "$.tier_2_modules[2].folded_duplicate_pr_count"),
-        (lambda d: d["tier_2_modules"][1].pop("status"), "RULE_SCHEMA_KEYS", "$.tier_2_modules[1].status"),
-        (lambda d: d["tier_2_modules"][1].__setitem__("status", "SUPPRESSED"), "RULE_SCHEMA_VALUE", "$.tier_2_modules[1].status"),
-        (lambda d: d["tier_2_modules"].__setitem__(0, []), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0]"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("post_first_review_commit_ratio", None), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].post_first_review_commit_ratio"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("post_first_review_commit_ratio", [0.1]), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].post_first_review_commit_ratio"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("post_first_review_commit_ratio", 1.01), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].post_first_review_commit_ratio"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", []), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].risk_flag"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", {"a": 1}), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].risk_flag"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("status", ["REPORTED"]), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].status"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("status", {"status": "REPORTED"}), "RULE_SCHEMA_VALUE", "$.tier_2_modules[0].status"),
+        (lambda d: d["repo_overview"].__setitem__("critical_path_pr_share_pct", "13.8"), "RULE_SCHEMA_TYPE", "$.repo_overview.critical_path_pr_share_pct"),
+        (lambda d: d["repo_overview"].__setitem__("critical_path_pr_share_pct", 100.1), "RULE_SCHEMA_VALUE", "$.repo_overview.critical_path_pr_share_pct"),
+        (lambda d: d["repo_overview"].__setitem__("critical_path_pr_share_pct", True), "RULE_SCHEMA_TYPE", "$.repo_overview.critical_path_pr_share_pct"),
+        (lambda d: d.__setitem__("critical_path_modules", {"0": {}}), "RULE_SCHEMA_TYPE", "$.critical_path_modules"),
+        (lambda d: d["critical_path_modules"].__setitem__(0, "services/billing"), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0]"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("status", "REPORTED "), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].status"),
+        (lambda d: d["critical_path_modules"][0].pop("basis"), "RULE_SCHEMA_KEYS", "$.critical_path_modules[0].basis"),
+        (lambda d: d["critical_path_modules"][1].pop("basis"), "RULE_SCHEMA_KEYS", "$.critical_path_modules[1].basis"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("basis", "A_GUESS"), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].basis"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("basis", ["CODEOWNERS"]), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].basis"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("basis", None), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].basis"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("status", "HIDDEN"), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].status"),
+        (lambda d: d["critical_path_modules"][0].pop("risk_flag"), "RULE_SCHEMA_KEYS", "$.critical_path_modules[0].risk_flag"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("large_critical_path_pr_count", 2), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].large_critical_path_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("large_critical_path_pr_count", 3.0), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].large_critical_path_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("large_critical_path_pr_count", False), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].large_critical_path_pr_count"),
+        (lambda d: d["critical_path_modules"][0].pop("folded_duplicate_pr_count"), "RULE_SCHEMA_KEYS", "$.critical_path_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("folded_duplicate_pr_count", -1), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("folded_duplicate_pr_count", True), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("folded_duplicate_pr_count", 4.0), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].folded_duplicate_pr_count"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("zero_comment_approval_rate", 1.5), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].zero_comment_approval_rate"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("zero_comment_approval_rate", "0.444"), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].zero_comment_approval_rate"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("median_last_push_to_approval_min", -0.5), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].median_last_push_to_approval_min"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("median_last_push_to_approval_min", "4.2"), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].median_last_push_to_approval_min"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("risk_flag", "HIGH"), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].risk_flag"),
+        (lambda d: d["critical_path_modules"][1].__setitem__("median_last_push_to_approval_min", None), "RULE_SCHEMA_KEYS", "$.critical_path_modules[1].median_last_push_to_approval_min"),
+        (lambda d: d["critical_path_modules"][2].__setitem__("folded_duplicate_pr_count", 2), "RULE_SCHEMA_KEYS", "$.critical_path_modules[2].folded_duplicate_pr_count"),
+        (lambda d: d["critical_path_modules"][1].pop("status"), "RULE_SCHEMA_KEYS", "$.critical_path_modules[1].status"),
+        (lambda d: d["critical_path_modules"][1].__setitem__("status", "SUPPRESSED"), "RULE_SCHEMA_VALUE", "$.critical_path_modules[1].status"),
+        (lambda d: d["critical_path_modules"].__setitem__(0, []), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0]"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("post_first_review_commit_ratio", None), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].post_first_review_commit_ratio"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("post_first_review_commit_ratio", [0.1]), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].post_first_review_commit_ratio"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("post_first_review_commit_ratio", 1.01), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].post_first_review_commit_ratio"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("risk_flag", []), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].risk_flag"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("risk_flag", {"a": 1}), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].risk_flag"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("status", ["REPORTED"]), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].status"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("status", {"status": "REPORTED"}), "RULE_SCHEMA_VALUE", "$.critical_path_modules[0].status"),
         (lambda d: d.__setitem__("policy_mode", ["explicit"]), "RULE_SCHEMA_VALUE", "$.policy_mode"),
         (lambda d: d.__setitem__("schema_version", ["0.1.0"]), "RULE_SCHEMA_VALUE", "$.schema_version"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("zero_comment_approval_rate", True), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].zero_comment_approval_rate"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("median_last_push_to_approval_min", True), "RULE_SCHEMA_TYPE", "$.tier_2_modules[0].median_last_push_to_approval_min"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("zero_comment_approval_rate", True), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].zero_comment_approval_rate"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("median_last_push_to_approval_min", True), "RULE_SCHEMA_TYPE", "$.critical_path_modules[0].median_last_push_to_approval_min"),
     ],
 )
 def test_schema_violations_report_rule_and_path_only(tmp_path, capsys, mutate, rule, path):
@@ -406,34 +406,34 @@ def test_schema_violations_report_rule_and_path_only(tmp_path, capsys, mutate, r
 )
 def test_module_path_must_be_a_plain_directory_path(tmp_path, capsys, bad_path):
     payload = valid_export()
-    payload["tier_2_modules"][1]["module_path"] = bad_path
+    payload["critical_path_modules"][1]["module_path"] = bad_path
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
     assert run_verify.err == (
-        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_VALUE path=$.tier_2_modules[1].module_path\n"
+        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_VALUE path=$.critical_path_modules[1].module_path\n"
     )
 
 
 def test_module_path_with_allowed_punctuation_passes(tmp_path, capsys):
     payload = valid_export()
-    payload["tier_2_modules"][1]["module_path"] = "services/a|b"
-    payload["tier_2_modules"][2]["module_path"] = "pkg/name.with-dots_1/tick`x`<y>&z"
+    payload["critical_path_modules"][1]["module_path"] = "services/a|b"
+    payload["critical_path_modules"][2]["module_path"] = "pkg/name.with-dots_1/tick`x`<y>&z"
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 0, run_verify.err
 
 
 def test_npm_scope_folders_inside_a_path_pass_but_a_leading_scope_fails(tmp_path, capsys):
     payload = valid_export()
-    payload["tier_2_modules"][1]["module_path"] = "packages/@acme/core/billing"
-    payload["tier_2_modules"][2]["module_path"] = "apps/@scope/ui/ledger"
+    payload["critical_path_modules"][1]["module_path"] = "packages/@acme/core/billing"
+    payload["critical_path_modules"][2]["module_path"] = "apps/@scope/ui/ledger"
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 0, run_verify.err
 
-    payload["tier_2_modules"][1]["module_path"] = "@acme/core"
+    payload["critical_path_modules"][1]["module_path"] = "@acme/core"
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
     assert run_verify.err == (
-        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HANDLE path=$.tier_2_modules[1].module_path\n"
+        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HANDLE path=$.critical_path_modules[1].module_path\n"
     )
 
 
@@ -447,8 +447,8 @@ ROUTE_FOLDER = (
 
 def test_route_placeholders_in_a_module_path_pass(tmp_path, capsys):
     payload = valid_export()
-    payload["tier_2_modules"][1]["module_path"] = ROUTE_FOLDER
-    payload["tier_2_modules"][2]["module_path"] = "docs/routes/{...slug}/{a.b-c}/{_}"
+    payload["critical_path_modules"][1]["module_path"] = ROUTE_FOLDER
+    payload["critical_path_modules"][2]["module_path"] = "docs/routes/{...slug}/{a.b-c}/{_}"
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 0, run_verify.err
     assert target.exists()
@@ -496,26 +496,26 @@ CODE = "RULE_FORBIDDEN_DIFF_OR_CODE"
 )
 def test_any_other_brace_or_code_in_a_module_path_still_fails(tmp_path, capsys, path, rule):
     payload = valid_export()
-    payload["tier_2_modules"][1]["module_path"] = path
+    payload["critical_path_modules"][1]["module_path"] = path
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
     assert "alice@example.com" not in run_verify.err and "someone" not in run_verify.err
     assert run_verify.err == (
-        f"[FIRMSAFE-VERIFY-FAIL] rule={rule} path=$.tier_2_modules[1].module_path\n"
+        f"[FIRMSAFE-VERIFY-FAIL] rule={rule} path=$.critical_path_modules[1].module_path\n"
     )
     assert not target.exists()
 
 
 def test_a_brace_is_code_everywhere_except_in_a_module_path(tmp_path, capsys):
     cases = [
-        (lambda d: d["tier_2_modules"][0].__setitem__("status", "{REPORTED}"), "$.tier_2_modules[0].status"),
-        (lambda d: d["tier_2_modules"][0].__setitem__("risk_flag", "HIGH{REVIEW_COMPRESSION}"), "$.tier_2_modules[0].risk_flag"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("status", "{REPORTED}"), "$.critical_path_modules[0].status"),
+        (lambda d: d["critical_path_modules"][0].__setitem__("risk_flag", "HIGH{REVIEW_COMPRESSION}"), "$.critical_path_modules[0].risk_flag"),
         (lambda d: d.__setitem__("policy_mode", "heuristic{id}"), "$.policy_mode"),
-        (lambda d: d["tier_2_modules"][1].__setitem__("module_path", ["docs/{id}"]), "$.tier_2_modules[1].module_path[0]"),
+        (lambda d: d["critical_path_modules"][1].__setitem__("module_path", ["docs/{id}"]), "$.critical_path_modules[1].module_path[0]"),
         # A module object nested one level deeper is not a module, whatever key it holds.
-        (lambda d: d["tier_2_modules"].__setitem__(1, [{"module_path": "docs/{id}"}]), "$.tier_2_modules[1][0].module_path"),
+        (lambda d: d["critical_path_modules"].__setitem__(1, [{"module_path": "docs/{id}"}]), "$.critical_path_modules[1][0].module_path"),
         (lambda d: d["repo_overview"].__setitem__("docs/{id}", 1), "$.repo_overview.<unknown_key>"),
-        (lambda d: d["tier_2_modules"][1].__setitem__("{id}", 1), "$.tier_2_modules[1].<unknown_key>"),
+        (lambda d: d["critical_path_modules"][1].__setitem__("{id}", 1), "$.critical_path_modules[1].<unknown_key>"),
         (lambda d: d.__setitem__("docs/{id}", 1), "$.<unknown_key>"),
     ]
     for poison, path in cases:
@@ -536,11 +536,11 @@ def test_a_module_path_with_placeholders_passes_the_whole_cli_scan(tmp_path, fak
     for index, author in enumerate(("a", "c", "d")):
         fake_github.prs[index + 1] = healthy_pr(index + 1, author, f"{ROUTE_FOLDER}/curl.sh")
     monkeypatch.chdir(tmp_path)
-    code = cli.main(["scan", "--repo", "acme/shop", "--heuristic-tiers", "--days", "180"])
+    code = cli.main(["scan", "--repo", "acme/shop", "--heuristic-critical-paths", "--days", "180"])
     captured = capsys.readouterr()
     assert code == 0, captured.err
     payload = json.loads((tmp_path / "firmsafe-summary.json").read_text())
-    module = next(m for m in payload["tier_2_modules"] if m["module_path"] == ROUTE_FOLDER)
+    module = next(m for m in payload["critical_path_modules"] if m["module_path"] == ROUTE_FOLDER)
     assert module["basis"] == "KEYWORD"
     assert ve.verify_json_bytes((tmp_path / "firmsafe-summary.json").read_bytes())
     # The path is escaped for the table like any other, and keeps its braces.
@@ -565,7 +565,7 @@ def test_keep_on_fail_leaves_the_file(tmp_path, capsys):
     target.write_text(json.dumps(valid_export()).replace("13.8", '"13.8"'), encoding="utf-8")
     assert ve.verify_file(target, keep_on_fail=True) == 2
     captured = capsys.readouterr()
-    assert captured.err == "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_TYPE path=$.repo_overview.tier_2_pr_share_pct\n"
+    assert captured.err == "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_TYPE path=$.repo_overview.critical_path_pr_share_pct\n"
     assert "alice" not in captured.err + captured.out
     assert target.exists()
 
@@ -656,7 +656,7 @@ def test_forbidden_rule_regexes():
 
 
 def test_failure_repr_never_holds_more_than_rule_and_path():
-    failure = ve.VerificationFailure("RULE_SCHEMA_KEYS", "$.tier_2_modules[0].<unknown_key>")
+    failure = ve.VerificationFailure("RULE_SCHEMA_KEYS", "$.critical_path_modules[0].<unknown_key>")
     assert vars(failure) == {}  # slots only
     assert failure.__slots__ == ("rule", "path")
     with pytest.raises(TypeError):
@@ -673,11 +673,11 @@ def test_readme_summary_example_passes_verification():
 
 def test_huge_integers_fail_cleanly(tmp_path, capsys):
     payload = valid_export()
-    payload["repo_overview"]["tier_2_pr_share_pct"] = 10 ** 400
+    payload["repo_overview"]["critical_path_pr_share_pct"] = 10 ** 400
     target = write(tmp_path, payload)
     assert run_verify(target, capsys) == 2
     assert run_verify.err == (
-        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_VALUE path=$.repo_overview.tier_2_pr_share_pct\n"
+        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_SCHEMA_VALUE path=$.repo_overview.critical_path_pr_share_pct\n"
     )
     assert not target.exists()
 
@@ -699,10 +699,8 @@ POLICY_TEXT = """---
 spec_version: "0.1"
 policy_owner: "team"
 window_days: 90
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
+critical_paths:
+  - "services/billing/**"
 ---
 # policy
 """
@@ -807,7 +805,7 @@ def test_markdown_shows_the_basis_next_to_the_path_and_explains_it():
     assert "| db | File tree |" in text
     for label in ("COGNITIVE.md", "CODEOWNERS", "Branch rule", "File tree", "Folder keyword"):
         assert f"- **{label}**:" in text
-    assert "Folder keyword" in text.split("**What the Found by column means.**")[1].split("## Tier 2")[0]
+    assert "Folder keyword" in text.split("**What the Found by column means.**")[1].split("## Critical code path")[0]
     assert "least reliable" in text
     assert report.DISCLOSURE in text
     assert report.SOC2_ACTIVE_COLUMN in text and report.SOC2_PROPOSED_COLUMN in text
@@ -817,17 +815,17 @@ def test_markdown_shows_the_basis_next_to_the_path_and_explains_it():
 
 def test_markdown_without_high_risk_modules_asks_for_no_drill():
     summary = valid_export()
-    summary["tier_2_modules"] = [m for m in summary["tier_2_modules"] if m["status"] != "REPORTED"]
+    summary["critical_path_modules"] = [m for m in summary["critical_path_modules"] if m["status"] != "REPORTED"]
     text = report.render_markdown(summary)
     assert "no drill is required" in text
     assert "No numbers are shown for this module." in text
-    assert "fewer than 3 distinct people" in text and "fewer than 3 large Tier 2 pull requests" in text
+    assert "fewer than 3 distinct people" in text and "fewer than 3 large critical code path pull requests" in text
 
 
 def test_markdown_escapes_module_paths_and_explains_an_empty_scan():
     summary = valid_export()
-    summary["tier_2_modules"] = [
-        {**summary["tier_2_modules"][0], "module_path": "services/a|b<script>"},
+    summary["critical_path_modules"] = [
+        {**summary["critical_path_modules"][0], "module_path": "services/a|b<script>"},
         {"module_path": "`tick`", "status": "SUPPRESSED_LOW_SAMPLE", "basis": "KEYWORD"},
     ]
     text = report.render_markdown(summary)
@@ -837,8 +835,8 @@ def test_markdown_escapes_module_paths_and_explains_an_empty_scan():
     for line in text.splitlines():
         if line.startswith("| services/a"):
             assert line.count("|") - line.count("\\|") == 11  # 10 columns
-    render_empty = report.render_markdown({**summary, "tier_2_modules": []})
-    assert "No Tier 2 module was touched" in render_empty and "no drill is required" in render_empty
+    render_empty = report.render_markdown({**summary, "critical_path_modules": []})
+    assert "No critical code path module was touched" in render_empty and "no drill is required" in render_empty
 
 
 def test_build_summary_produces_an_export_that_verifies(fake_github, monkeypatch, tmp_path):
@@ -857,12 +855,12 @@ def test_build_summary_produces_an_export_that_verifies(fake_github, monkeypatch
     assert summary["generated_at_utc"] == "2026-10-05T12:00:00Z"
     assert summary["window_days"] == 90 and summary["policy_mode"] == "explicit"
     assert summary["privacy_policy"] == {"min_contributors_k": 3, "min_large_prs_n": 3, "contributor_window_days": 180}
-    assert summary["tier_2_modules"] == [
+    assert summary["critical_path_modules"] == [
         {
             "module_path": "services/billing",
             "status": "REPORTED",
             "basis": "COGNITIVE_MD",
-            "large_tier2_pr_count": 3,
+            "large_critical_path_pr_count": 3,
             "folded_duplicate_pr_count": 0,
             "zero_comment_approval_rate": 0.0,
             "fast_uncommented_approval_rate": 0.0,
@@ -902,8 +900,8 @@ def test_scan_exit_0_writes_verified_json_and_markdown(tmp_path, fake_github, mo
     assert "HIGH_REVIEW_COMPRESSION" not in row  # the flag is shown in plain words
     assert row.endswith("| High review compression |")
     payload = json.loads(summary.read_text())
-    assert payload["window_days"] == 90 and payload["repo_overview"]["tier_2_merged_prs"] == 3
-    assert payload["tier_2_modules"][0]["folded_duplicate_pr_count"] == 0
+    assert payload["window_days"] == 90 and payload["repo_overview"]["critical_path_merged_prs"] == 3
+    assert payload["critical_path_modules"][0]["folded_duplicate_pr_count"] == 0
     assert "| 3 | 0 |" in text
 
 
@@ -935,19 +933,19 @@ def test_scan_exit_0_with_fail_on_high_risk_when_no_module_is_high(tmp_path, fak
     code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, "--fail-on-high-risk")
     assert code == 0, (out, err)
     summary = json.loads((tmp_path / "firmsafe-summary.json").read_text())
-    assert summary["tier_2_modules"][0]["risk_flag"] == "HEALTHY_OVERSIGHT"
+    assert summary["critical_path_modules"][0]["risk_flag"] == "HEALTHY_OVERSIGHT"
 
 
 def test_scan_exit_2_when_the_export_fails_verification(tmp_path, fake_github, monkeypatch, capsys):
-    # A Tier-2 module directly inside an npm scope folder at the repository root keeps its real
+    # A critical code path module directly inside an npm scope folder at the repository root keeps its real
     # path, and that path fails the handle rule. The export is removed and no report is written.
     for index, author in enumerate(("a", "c", "d")):
         fake_github.prs[index + 1] = healthy_pr(index + 1, author, "@scope/billing/charge.py")
-    code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, "--heuristic-tiers", policy=None)
+    code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, "--heuristic-critical-paths", policy=None)
     assert code == 2  # the failure line names the rule and the location, never the path
     assert out == ""
     assert err.endswith(
-        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HANDLE path=$.tier_2_modules[0].module_path\n"
+        "[FIRMSAFE-VERIFY-FAIL] rule=RULE_FORBIDDEN_HANDLE path=$.critical_path_modules[0].module_path\n"
     )
     assert not (tmp_path / "firmsafe-summary.json").exists()
     assert not (tmp_path / "firmsafe-report.md").exists()
@@ -1067,32 +1065,32 @@ def test_exit_4_for_api_and_budget_errors(tmp_path, fake_github, monkeypatch, ca
     assert not (tmp_path / "firmsafe-report.md").exists()
 
 
-def test_heuristic_tiers_scans_without_a_policy(tmp_path, fake_github, monkeypatch, capsys):
+def test_heuristic_critical_paths_scans_without_a_policy(tmp_path, fake_github, monkeypatch, capsys):
     for index, author in enumerate(("a", "c", "d")):
         fake_github.prs[index + 1] = healthy_pr(index + 1, author)
     monkeypatch.chdir(tmp_path)
-    code = cli.main(["scan", "--repo", "acme/shop", "--heuristic-tiers", "--days", "30"])
+    code = cli.main(["scan", "--repo", "acme/shop", "--heuristic-critical-paths", "--days", "30"])
     captured = capsys.readouterr()
     assert code == 0
-    assert "scanning with built-in patterns because --heuristic-tiers is set" in captured.err
+    assert "scanning with built-in patterns because --heuristic-critical-paths is set" in captured.err
     payload = json.loads((tmp_path / "firmsafe-summary.json").read_text())
     assert payload["policy_mode"] == "heuristic" and payload["window_days"] == 30
     assert payload["privacy_policy"]["contributor_window_days"] == 180
-    assert payload["tier_2_modules"][0]["basis"] == "KEYWORD"
+    assert payload["critical_path_modules"][0]["basis"] == "KEYWORD"
     assert "| services/billing | Folder keyword |" in (tmp_path / "firmsafe-report.md").read_text()
 
 
-def test_heuristic_tiers_falls_back_when_the_policy_is_missing_or_invalid(tmp_path, fake_github, monkeypatch, capsys):
+def test_heuristic_critical_paths_falls_back_when_the_policy_is_missing_or_invalid(tmp_path, fake_github, monkeypatch, capsys):
     install_healthy(fake_github)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_REPOSITORY", "acme/shop")
-    code = cli.main(["scan", "--heuristic-tiers"])
+    code = cli.main(["scan", "--heuristic-critical-paths"])
     captured = capsys.readouterr()
     assert code == 0
-    assert "could not be used" in captured.err and "--heuristic-tiers is set" in captured.err
+    assert "could not be used" in captured.err and "--heuristic-critical-paths is set" in captured.err
     (tmp_path / "COGNITIVE.md").write_text("---\nspec_version: [broken\n---\n", encoding="utf-8")
     capsys.readouterr()
-    code = cli.main(["scan", "--heuristic-tiers"])
+    code = cli.main(["scan", "--heuristic-critical-paths"])
     captured = capsys.readouterr()
     assert code == 0
     assert "policy COGNITIVE.md could not be used" in captured.err
@@ -1136,7 +1134,7 @@ def test_days_override_and_policy_window(tmp_path, fake_github, monkeypatch, cap
 
 
 def test_markdown_escapes_real_module_paths(tmp_path, fake_github, monkeypatch, capsys):
-    policy = POLICY_TEXT.replace('"services/billing/**"', '"services/a|b/**"\n      - "`tick`/**"')
+    policy = POLICY_TEXT.replace('"services/billing/**"', '"services/a|b/**"\n  - "`tick`/**"')
     for index, author in enumerate(("a", "c", "d")):
         fake_github.prs[index + 1] = healthy_pr(index + 1, author, f"services/a|b/{index}.py")
     code, out, err = scan(tmp_path, fake_github, monkeypatch, capsys, policy=policy)
@@ -1144,7 +1142,7 @@ def test_markdown_escapes_real_module_paths(tmp_path, fake_github, monkeypatch, 
     text = (tmp_path / "firmsafe-report.md").read_text()
     assert "| services/a\\|b |" in text
     assert "`\\`tick`\\`" in report.render_markdown(
-        {**valid_export(), "tier_2_modules": [{"module_path": "`tick`", "status": "SUPPRESSED_LOW_SAMPLE", "basis": "KEYWORD"}]}
+        {**valid_export(), "critical_path_modules": [{"module_path": "`tick`", "status": "SUPPRESSED_LOW_SAMPLE", "basis": "KEYWORD"}]}
     )
 
 
@@ -1176,7 +1174,7 @@ def test_init_policy(tmp_path, monkeypatch, capsys):
 
     loaded = load_policy(tmp_path / "COGNITIVE.md")
     assert loaded.policy_owner == "platform-team"
-    assert loaded.policy_mode == "explicit" and len(loaded.tier_2_rules) == 3
+    assert loaded.policy_mode == "explicit" and len(loaded.critical_path_rules) == 3
     assert cli.main(["init-policy"]) == 3  # never overwrite silently
     assert cli.main(["init-policy", "--force"]) == 0
     assert cli.main(["init-policy", "--output", str(tmp_path / "nope" / "p.md")]) == 3
@@ -1200,7 +1198,7 @@ def test_python_dash_m_and_console_script_work(tmp_path):
 def test_action_inputs_are_the_twenty_documented_in_the_readme():
     action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
     assert set(action["inputs"]) == {
-        "github-token", "gitlab-token", "repo", "provider", "policy", "heuristic-tiers",
+        "github-token", "gitlab-token", "repo", "provider", "policy", "heuristic-critical-paths",
         "days", "max-api-requests", "out-json", "out-md", "fail-on-high-risk",
         "checkpoint-file", "mode", "authorize-diligence-export", "sbom",
         "push-receipt", "endpoint", "ledger-endpoint", "ledger-token", "render_html",

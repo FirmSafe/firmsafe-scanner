@@ -176,15 +176,15 @@ def v01_receipt() -> dict:
         "repo_overview": {
             "total_merged_prs_analyzed": 120,
             "bots_and_excluded_prs_skipped": 20,
-            "tier_2_merged_prs": 24,
-            "tier_2_pr_share_pct": 20.0,
+            "critical_path_merged_prs": 24,
+            "critical_path_pr_share_pct": 20.0,
         },
-        "tier_2_modules": [
+        "critical_path_modules": [
             {
                 "module_path": "services/billing",
                 "status": "REPORTED",
                 "basis": "COGNITIVE_MD",
-                "large_tier2_pr_count": 9,
+                "large_critical_path_pr_count": 9,
                 "folded_duplicate_pr_count": 4,
                 "zero_comment_approval_rate": 0.444,
                 "fast_uncommented_approval_rate": 0.222,
@@ -258,13 +258,13 @@ def poison_cases():
         document["lanes"]["safe_compliance"]["findings"][0]["diff"] = "secret diff body"
 
     def add_suppressed_metric(document):
-        document["lanes"]["oversight"]["tier_2_modules"][2]["zero_comment_approval_rate"] = 0.25
+        document["lanes"]["oversight"]["critical_path_modules"][2]["zero_comment_approval_rate"] = 0.25
 
     def lower_privacy_floor(document):
         document["privacy_policy"]["min_contributors_k"] = 2
 
     def low_large_pr_count(document):
-        document["lanes"]["oversight"]["tier_2_modules"][0]["large_tier2_pr_count"] = 1
+        document["lanes"]["oversight"]["critical_path_modules"][0]["large_critical_path_pr_count"] = 1
 
     return [
         (add_email, "alice@example.com", "RULE_FORBIDDEN_EMAIL",
@@ -274,11 +274,11 @@ def poison_cases():
         (add_diff_key, "secret diff body", "RULE_FORBIDDEN_KEY",
          "$.lanes.safe_compliance.findings[0].<unknown_key>"),
         (add_suppressed_metric, "0.25", "RULE_SCHEMA_KEYS",
-         "$.lanes.oversight.tier_2_modules[2].zero_comment_approval_rate"),
+         "$.lanes.oversight.critical_path_modules[2].zero_comment_approval_rate"),
         (lower_privacy_floor, "2", "RULE_SCHEMA_VALUE",
          "$.privacy_policy.min_contributors_k"),
         (low_large_pr_count, "1", "RULE_SCHEMA_VALUE",
-         "$.lanes.oversight.tier_2_modules[0].large_tier2_pr_count"),
+         "$.lanes.oversight.critical_path_modules[0].large_critical_path_pr_count"),
     ]
 
 

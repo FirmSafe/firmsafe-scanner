@@ -279,13 +279,13 @@ def sanitize_diff(
     return sanitize_patch(diff, path=path, max_chars=max_chars)
 
 
-def _tier_priority(file_diff: FileDiff, policy: object | None) -> int:
+def _critical_path_priority(file_diff: FileDiff, policy: object | None) -> int:
     if policy is None:
         return 0
     try:
         from firmsafe.policy import assign_module
 
-        rules = getattr(policy, "tier_2_rules", ())
+        rules = getattr(policy, "critical_path_rules", ())
         if rules and assign_module(file_diff.path, rules) is not None:
             return 0
     except Exception:
@@ -300,12 +300,12 @@ def prepare_for_llm(
     max_files: int = DEFAULT_MAX_FILES,
     max_chars: int = DEFAULT_MAX_DIFF_CHARS,
 ) -> SanitizeResult:
-    """Drop sensitive/binary files, sort by Tier-2 priority and sanitize."""
+    """Drop sensitive/binary files, sort by critical code path priority and sanitize."""
     if isinstance(max_files, bool) or not isinstance(max_files, int) or max_files < 1:
         raise ValueError("max_files must be a positive integer")
     candidates = sorted(
         (item for item in file_diffs if isinstance(item, FileDiff)),
-        key=lambda item: (_tier_priority(item, policy), item.path),
+        key=lambda item: (_critical_path_priority(item, policy), item.path),
     )
     kept: list[SanitizedDiff] = []
     dropped: list[str] = []

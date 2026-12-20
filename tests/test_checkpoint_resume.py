@@ -27,10 +27,8 @@ POLICY_TEXT = """---
 spec_version: "0.1"
 policy_owner: "team"
 window_days: 90
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
+critical_paths:
+  - "services/billing/**"
 ---
 # policy
 """
@@ -40,7 +38,7 @@ POLICY = policy_from_mapping(
         "spec_version": "0.1",
         "policy_owner": "team",
         "window_days": 90,
-        "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
+        "critical_paths": ["services/billing/**"],
     }
 )
 
@@ -55,7 +53,7 @@ def v2_mapping() -> dict:
             "data_classes": ["pii"],
             "frameworks": ["ISO_27001_2022", "SOC_2", "GDPR"],
         },
-        "tier_2_paths": ["services/billing/**"],
+        "critical_paths": ["services/billing/**"],
         "oversight": {
             "enabled": True,
             "window_days": 90,
@@ -162,7 +160,7 @@ def test_checkpoint_resume_after_budget_exit_matches_an_uninterrupted_scan(tmp_p
     make_prs(fake)
     checkpoint = tmp_path / ".firmsafe-checkpoint.json"
 
-    # 1 listing + 5 requests for the first Tier-2 PR; the next PR stops at the budget.
+    # 1 listing + 5 requests for the first PR touching critical code paths; the next PR stops at the budget.
     with pytest.raises(ApiBudgetError, match="budget of 6 requests is exhausted"):
         client(max_api_requests=6).scan(
             "acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint
@@ -209,7 +207,7 @@ def test_checkpoint_resume_after_budget_exit_matches_an_uninterrupted_scan(tmp_p
     fresh = client(max_api_requests=100).scan("acme/shop", POLICY, now=NOW)
     assert resumed.repo_overview == fresh.repo_overview
     assert resumed.total_merged_prs_analyzed == fresh.total_merged_prs_analyzed == 3
-    assert resumed.tier_2_merged_prs == fresh.tier_2_merged_prs == 3
+    assert resumed.critical_path_merged_prs == fresh.critical_path_merged_prs == 3
     assert resumed.scanned_at == fresh.scanned_at == NOW
     assert resumed.metrics_cutoff == fresh.metrics_cutoff
     assert resumed.privacy_cutoff == fresh.privacy_cutoff
@@ -322,7 +320,7 @@ def test_a_checkpoint_keeps_the_same_result_after_a_retry_with_a_new_process(tmp
     assert not checkpoint.exists()
     summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert summary["repo_overview"]["total_merged_prs_analyzed"] == 3
-    assert summary["tier_2_modules"][0]["status"] == "REPORTED"
+    assert summary["critical_path_modules"][0]["status"] == "REPORTED"
     # The checkpoint is never an export or a report.
     assert str(checkpoint) not in (tmp_path / "report.md").read_text(encoding="utf-8")
 
@@ -340,7 +338,7 @@ def test_checkpoint_validation_rejects_wrong_repo_policy_and_bad_files(tmp_path,
             "spec_version": "0.1",
             "policy_owner": "team",
             "window_days": 90,
-            "tiers": {"tier_2_critical": {"paths": ["services/billing/**", "services/auth/**"]}},
+            "critical_paths": ["services/billing/**", "services/auth/**"],
         }
     )
     with pytest.raises(PolicyConfigError, match="does not match this scan policy"):
@@ -449,7 +447,7 @@ def test_github_resume_refuses_a_tampered_effective_policy(tmp_path, fake):
         lambda policy: policy["privacy"].__setitem__("min_distinct_contributors_k", 3),
         lambda policy: policy["oversight"].__setitem__("compare_previous_window", False),
         lambda policy: policy["org_profile"].__setitem__("frameworks", ["DORA"]),
-        lambda policy: policy["tier_2_rules"][0].__setitem__(
+        lambda policy: policy["critical_path_rules"][0].__setitem__(
             "raw_pattern", "services/other/**"
         ),
     ]
@@ -544,7 +542,7 @@ def test_v020_checkpoint_without_the_complete_policy_exits_3(
         "policy_mode",
         "privacy",
         "thresholds",
-        "tier_2_rules",
+        "critical_path_rules",
         "exclusions",
     )
     payload["effective_policy"] = {
@@ -644,12 +642,12 @@ def test_resumed_scan_rejects_corrupted_counts_and_listing_page(tmp_path, fake):
     with pytest.raises(ApiBudgetError):
         client(max_api_requests=6).scan("acme/shop", POLICY, now=NOW, checkpoint_file=checkpoint)
     base = checkpoint_payload(checkpoint)
-    assert base["tier_two"] == 1 and base["analyzed"] == 1
+    assert base["critical_path_prs"] == 1 and base["analyzed"] == 1
 
-    # A forged tier-two count does not match the stored record.
+    # A forged critical code path count does not match the stored record.
     mutations = [
-        {"tier_two": 0},
-        {"tier_two": 2},
+        {"critical_path_prs": 0},
+        {"critical_path_prs": 2},
         {"analyzed": 0},
         {"analyzed": 200_000_000},
         {"listing_page": 2},
@@ -676,7 +674,7 @@ def test_heuristic_scan_resumes_after_discovery_widened_the_rules(tmp_path, fake
         ],
     }
     checkpoint = tmp_path / "heuristic-state.json"
-    # 3 discovery requests, 1 listing page and 5 requests for the first Tier-2
+    # 3 discovery requests, 1 listing page and 5 requests for the first critical code path
     # PR; the next request is over the budget, so the scan stops after discovery.
     with pytest.raises(ApiBudgetError):
         client(max_api_requests=10).scan(
@@ -684,9 +682,9 @@ def test_heuristic_scan_resumes_after_discovery_widened_the_rules(tmp_path, fake
         )
     saved = checkpoint_payload(checkpoint)
     assert saved["phase"] == "fetching"
-    widened = saved["effective_policy"]["tier_2_rules"]
+    widened = saved["effective_policy"]["critical_path_rules"]
     assert [rule["raw_pattern"] for rule in widened] != [
-        rule.raw_pattern for rule in heuristic_policy().tier_2_rules
+        rule.raw_pattern for rule in heuristic_policy().critical_path_rules
     ]
     result = client(max_api_requests=100).scan(
         "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
@@ -711,8 +709,8 @@ def test_github_resume_refuses_a_tampered_heuristic_policy(tmp_path, fake):
             "acme/shop", heuristic_policy(), now=NOW, checkpoint_file=checkpoint
         )
     base = checkpoint_payload(checkpoint)
-    keyword_rules = [rule.raw_pattern for rule in heuristic_policy().tier_2_rules]
-    found = [rule for rule in base["effective_policy"]["tier_2_rules"] if rule["basis"] == "FILE_TREE"]
+    keyword_rules = [rule.raw_pattern for rule in heuristic_policy().critical_path_rules]
+    found = [rule for rule in base["effective_policy"]["critical_path_rules"] if rule["basis"] == "FILE_TREE"]
     assert [rule["raw_pattern"] for rule in found] == [".github/workflows/**"]
 
     def drop_keyword_rules(rules):
@@ -729,9 +727,9 @@ def test_github_resume_refuses_a_tampered_heuristic_policy(tmp_path, fake):
     mutations = [
         lambda policy: policy["thresholds"].__setitem__("large_pr_net_loc", 999),
         lambda policy: policy.__setitem__("policy_mode", "cognitive_md"),
-        lambda policy: drop_keyword_rules(policy["tier_2_rules"]),
-        lambda policy: relabel_found_rule(policy["tier_2_rules"]),
-        lambda policy: add_foreign_rule(policy["tier_2_rules"]),
+        lambda policy: drop_keyword_rules(policy["critical_path_rules"]),
+        lambda policy: relabel_found_rule(policy["critical_path_rules"]),
+        lambda policy: add_foreign_rule(policy["critical_path_rules"]),
     ]
     for mutate in mutations:
         payload = copy.deepcopy(base)

@@ -89,15 +89,15 @@ def v2_export() -> dict:
                 "repo_overview": {
                     "total_merged_prs_analyzed": 10,
                     "bots_and_excluded_prs_skipped": 1,
-                    "tier_2_merged_prs": 5,
-                    "tier_2_pr_share_pct": 50.0,
+                    "critical_path_merged_prs": 5,
+                    "critical_path_pr_share_pct": 50.0,
                 },
-                "tier_2_modules": [
+                "critical_path_modules": [
                     {
                         "module_path": "src/@acme/billing",
                         "status": "REPORTED",
                         "basis": "COGNITIVE_MD",
-                        "large_tier2_pr_count": 4,
+                        "large_critical_path_pr_count": 4,
                         "folded_duplicate_pr_count": 0,
                         "zero_comment_approval_rate": 0.5,
                         "fast_uncommented_approval_rate": 0.25,
@@ -142,7 +142,7 @@ def test_v2_valid_export_passes_and_receipt_hashes_file_bytes(tmp_path, capsys):
 @pytest.mark.parametrize(
     "poison, secret, rule",
     [
-        (lambda d: d["lanes"]["oversight"]["tier_2_modules"][0].__setitem__("module_path", "src/alice@example.com"),
+        (lambda d: d["lanes"]["oversight"]["critical_path_modules"][0].__setitem__("module_path", "src/alice@example.com"),
          "alice@example.com", "RULE_FORBIDDEN_EMAIL"),
         (lambda d: d["lanes"]["safe_compliance"].__setitem__("file_path", "x"), "x", "RULE_SCHEMA_KEYS"),
         (lambda d: d["lanes"]["safe_compliance"]["findings"][0].__setitem__("deal_consequence_tag", "import os"),
@@ -182,7 +182,7 @@ def test_v2_diligence_data_is_refused_in_internal_mode(tmp_path, capsys):
     payload = v2_export()
     payload["lanes"]["oversight"]["diligence_continuity"] = {
         "single_maintainer_module_count": 1,
-        "unowned_tier2_module_count": 1,
+        "unowned_critical_path_module_count": 1,
         "modules_by_concentration_bucket": {
             "under_50_pct": 0,
             "50_to_79_pct": 0,
@@ -201,7 +201,7 @@ def test_v2_valid_diligence_export_passes(tmp_path):
     payload["mode"] = "diligence"
     payload["lanes"]["oversight"]["diligence_continuity"] = {
         "single_maintainer_module_count": 1,
-        "unowned_tier2_module_count": 0,
+        "unowned_critical_path_module_count": 0,
         "modules_by_concentration_bucket": {
             "under_50_pct": 1,
             "50_to_79_pct": 0,
@@ -288,9 +288,9 @@ def test_cli_v2_scan_writes_verified_export_report_and_numbers(tmp_path, monkeyp
     assert payload["schema_version"] == "0.2.0"
     assert payload["mode"] == "internal"
     assert payload["lanes"]["oversight"]["diligence_continuity"] is None
-    module = payload["lanes"]["oversight"]["tier_2_modules"][0]
+    module = payload["lanes"]["oversight"]["critical_path_modules"][0]
     assert module["module_path"] == "src/billing"
-    assert module["large_tier2_pr_count"] == 3
+    assert module["large_critical_path_pr_count"] == 3
     assert "drift_delta" in module and "concentration_risk" in module
     text = (tmp_path / "report.md").read_text()
     assert "src/billing" in text and "SOC 2 governance crosswalk" in text
@@ -305,10 +305,10 @@ def test_cli_default_internal_mode_matches_old_oversight_numbers(tmp_path, monke
     code = cli.main(["scan", "--repo", "acme/shop", "--policy", str(V2_POLICY), "--days", "90"])
     assert code == 0
     payload = json.loads((tmp_path / "firmsafe-summary.json").read_text())
-    v2_module = payload["lanes"]["oversight"]["tier_2_modules"][0]
+    v2_module = payload["lanes"]["oversight"]["critical_path_modules"][0]
     assert v2_module["zero_comment_approval_rate"] == 0.0
     assert v2_module["fast_uncommented_approval_rate"] == 0.0
-    assert v2_module["large_tier2_pr_count"] == 3
+    assert v2_module["large_critical_path_pr_count"] == 3
 
 
 def test_diligence_requires_both_flags(tmp_path, monkeypatch, capsys):
@@ -349,7 +349,7 @@ def test_diligence_export_has_only_aggregate_counts(tmp_path, monkeypatch, capsy
     continuity = payload["lanes"]["oversight"]["diligence_continuity"]
     assert set(continuity) == {
         "single_maintainer_module_count",
-        "unowned_tier2_module_count",
+        "unowned_critical_path_module_count",
         "modules_by_concentration_bucket",
     }
     assert "author0" not in json.dumps(payload)
@@ -371,7 +371,7 @@ def test_compare_previous_window_reads_previous_pull_requests_and_counts_request
 
 def test_failed_verification_never_deletes_a_symbolic_link(tmp_path, capsys):
     payload = v2_export()
-    payload["lanes"]["oversight"]["tier_2_modules"][0]["module_path"] = "src/alice@example.com"
+    payload["lanes"]["oversight"]["critical_path_modules"][0]["module_path"] = "src/alice@example.com"
     target = write(tmp_path, payload, "real.json")
     link = tmp_path / "link.json"
     link.symlink_to(target)
@@ -384,13 +384,13 @@ def test_failed_verification_never_deletes_a_symbolic_link(tmp_path, capsys):
 def test_old_summary_comment_escapes_module_path_and_risk_flag():
     summary = {
         "schema_version": "0.1.0",
-        "repo_overview": {"total_merged_prs_analyzed": 3, "tier_2_merged_prs": 1},
-        "tier_2_modules": [
+        "repo_overview": {"total_merged_prs_analyzed": 3, "critical_path_merged_prs": 1},
+        "critical_path_modules": [
             {
                 "module_path": "services/a|b<script>",
                 "status": "REPORTED",
                 "risk_flag": "HIGH|<script>",
-                "large_tier2_pr_count": 3,
+                "large_critical_path_pr_count": 3,
             }
         ],
     }

@@ -116,20 +116,20 @@ class ExclusionsConfig:
     generated_and_lockfiles: tuple[str, ...] = ()
 
 
-# How a Tier-2 module was found. Lower rank means higher confidence.
+# How a module in a critical code path was found. Lower rank means higher confidence.
 BASIS_COGNITIVE_MD = "COGNITIVE_MD"
 BASIS_CODEOWNERS = "CODEOWNERS"
 BASIS_BRANCH_RULE = "BRANCH_RULE"
 BASIS_FILE_TREE = "FILE_TREE"
 BASIS_KEYWORD = "KEYWORD"
-TIER2_BASES: tuple[str, ...] = (
+CRITICAL_PATH_BASES: tuple[str, ...] = (
     BASIS_COGNITIVE_MD,
     BASIS_CODEOWNERS,
     BASIS_BRANCH_RULE,
     BASIS_FILE_TREE,
     BASIS_KEYWORD,
 )
-BASIS_RANK: dict[str, int] = {name: rank for rank, name in enumerate(TIER2_BASES)}
+BASIS_RANK: dict[str, int] = {name: rank for rank, name in enumerate(CRITICAL_PATH_BASES)}
 
 
 def higher_confidence_basis(first: str, second: str) -> str:
@@ -138,7 +138,7 @@ def higher_confidence_basis(first: str, second: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class TierRule:
+class CriticalPathRule:
     raw_pattern: str
     static_prefix: str | None
     regex: re.Pattern[str]
@@ -150,7 +150,7 @@ class TierRule:
 
     def __post_init__(self) -> None:
         if self.basis not in BASIS_RANK:
-            raise ValueError("unknown Tier-2 basis")
+            raise ValueError("unknown critical code path basis")
         if not isinstance(self.ignore_case, bool):
             raise ValueError("ignore_case must be true or false")
         if bool(self.regex.flags & re.IGNORECASE) != self.ignore_case:
@@ -168,7 +168,7 @@ ORG_FRAMEWORKS: frozenset[str] = frozenset(
     {"ISO_27001_2022", "SOC_2", "GDPR", "DORA", "EU_AI_ACT"}
 )
 SAFE_TRIGGER_SCOPES: frozenset[str] = frozenset(
-    {"tier_2_only", "tier_2_and_signals", "all_code"}
+    {"critical_paths_only", "critical_paths_and_signals", "all_code"}
 )
 SAFE_BLOCK_SEVERITIES: frozenset[str] = frozenset({"none", "critical", "high"})
 SAFE_COMMENT_LANGUAGES: frozenset[str] = frozenset(
@@ -278,7 +278,7 @@ class YoursIPHygieneConfig:
 @dataclass(frozen=True, slots=True)
 class SafeComplianceConfig:
     enabled: bool = False
-    trigger_scope: str = "tier_2_and_signals"
+    trigger_scope: str = "critical_paths_and_signals"
     max_llm_files_per_pr: int = 25
     max_diff_chars_per_file: int = 12000
     post_inline_comments: bool = False
@@ -310,7 +310,7 @@ class CognitivePolicy:
     policy_mode: Literal["explicit", "heuristic"]
     privacy: PrivacyConfig
     thresholds: ThresholdsConfig
-    tier_2_rules: tuple[TierRule, ...]
+    critical_path_rules: tuple[CriticalPathRule, ...]
     exclusions: ExclusionsConfig
     schema_version: str = "0.1.0"
     mode: str = "internal"
@@ -331,13 +331,13 @@ class CognitivePolicy:
             raise PolicyConfigError("spec_version is required")
         if not isinstance(self.policy_owner, str) or not self.policy_owner.strip():
             raise PolicyConfigError("policy_owner is required")
-        if not self.tier_2_rules:
-            raise PolicyConfigError("tiers.tier_2_critical.paths must not be empty")
-        for rule in self.tier_2_rules:
-            if not isinstance(rule, TierRule):
-                raise PolicyConfigError("tier_2_rules must contain TierRule values")
+        if not self.critical_path_rules:
+            raise PolicyConfigError("critical_paths must not be empty")
+        for rule in self.critical_path_rules:
+            if not isinstance(rule, CriticalPathRule):
+                raise PolicyConfigError("critical_path_rules must contain CriticalPathRule values")
         if self.policy_mode == "explicit" and any(
-            rule.basis != BASIS_COGNITIVE_MD for rule in self.tier_2_rules
+            rule.basis != BASIS_COGNITIVE_MD for rule in self.critical_path_rules
         ):
             raise PolicyConfigError("an explicit policy may only use COGNITIVE.md rules")
         if self.schema_version not in ("0.1.0", "0.2.0"):
@@ -385,9 +385,9 @@ class CognitivePolicy:
         return max(self.privacy.contributor_window_days, self.window_days)
 
     @property
-    def tier_2_paths(self) -> tuple[str, ...]:
-        """The raw Tier-2 path patterns as written in the policy."""
-        return tuple(rule.raw_pattern for rule in self.tier_2_rules)
+    def critical_paths(self) -> tuple[str, ...]:
+        """The raw critical code path patterns as written in the policy."""
+        return tuple(rule.raw_pattern for rule in self.critical_path_rules)
 
 
 # --- Pull request facts (already scrubbed and pseudonymized) ---------------
@@ -484,7 +484,7 @@ RiskFlag = Literal[
 class ModuleReport:
     module_path: str
     status: ModuleStatus
-    large_tier2_pr_count: int | None = None
+    large_critical_path_pr_count: int | None = None
     folded_duplicate_pr_count: int | None = None
     zero_comment_approval_rate: float | None = None
     fast_uncommented_approval_rate: float | None = None
@@ -501,7 +501,7 @@ class ModuleReport:
             raise ValueError("a module must name the basis that found it")
         if self.status == "REPORTED":
             numeric = (
-                self.large_tier2_pr_count,
+                self.large_critical_path_pr_count,
                 self.folded_duplicate_pr_count,
                 self.zero_comment_approval_rate,
                 self.fast_uncommented_approval_rate,
@@ -514,7 +514,7 @@ class ModuleReport:
             if any(
                 v is not None
                 for v in (
-                    self.large_tier2_pr_count,
+                    self.large_critical_path_pr_count,
                     self.folded_duplicate_pr_count,
                     self.zero_comment_approval_rate,
                     self.fast_uncommented_approval_rate,

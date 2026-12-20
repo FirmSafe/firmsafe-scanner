@@ -27,7 +27,7 @@ from firmsafe.policy import (
     assign_module,
     group_files_with_basis,
     heuristic_policy,
-    make_tier_rule,
+    make_critical_path_rule,
     policy_from_mapping,
 )
 
@@ -43,7 +43,7 @@ POLICY = policy_from_mapping(
         "spec_version": "0.1",
         "policy_owner": "team",
         "window_days": 90,
-        "tiers": {"tier_2_critical": {"paths": ["services/billing/**", "services/auth/**"]}},
+        "critical_paths": ["services/billing/**", "services/auth/**"],
     }
 )
 
@@ -372,7 +372,7 @@ def test_exact_copies_fold_across_authors_and_keep_the_earliest_review_evidence(
     ]
     report = reports(prs)[BILLING]
     assert report.status == "REPORTED"
-    assert report.large_tier2_pr_count == 3
+    assert report.large_critical_path_pr_count == 3
     assert report.folded_duplicate_pr_count == 1
     assert report.zero_comment_approval_rate == pytest.approx(0.667)
     assert reports(list(reversed(prs)))[BILLING] == report
@@ -404,7 +404,7 @@ def test_same_author_nested_change_sets_fold_despite_branch_specific_differences
     ]
     report = reports(prs)[BILLING]
     assert report.status == "REPORTED"
-    assert report.large_tier2_pr_count == 3
+    assert report.large_critical_path_pr_count == 3
     assert report.folded_duplicate_pr_count == 2
 
 
@@ -420,7 +420,7 @@ def test_same_paths_and_different_authors_do_not_fold_without_exact_statistics()
     ]
     report = reports(prs)[BILLING]
     assert report.status == "REPORTED"
-    assert report.large_tier2_pr_count == 3
+    assert report.large_critical_path_pr_count == 3
     assert report.folded_duplicate_pr_count == 0
 
 
@@ -556,7 +556,7 @@ def test_contributor_window_is_wider_than_the_metrics_window():
     )
     reported = reports(prs)[BILLING]
     assert reported.status == "REPORTED"
-    assert reported.large_tier2_pr_count == 3
+    assert reported.large_critical_path_pr_count == 3
 
 
 def test_prs_outside_the_contributor_window_are_ignored():
@@ -602,7 +602,7 @@ def test_reported_module_carries_every_metric():
     assert report == ModuleReport(
         module_path=BILLING,
         status="REPORTED",
-        large_tier2_pr_count=3,
+        large_critical_path_pr_count=3,
         folded_duplicate_pr_count=0,
         zero_comment_approval_rate=0.0,
         fast_uncommented_approval_rate=0.0,
@@ -627,7 +627,7 @@ def test_zero_approval_median_is_none():
     assert report.median_last_push_to_approval_min is None
     assert report.zero_comment_approval_rate == 0.0
     assert report.fast_uncommented_approval_rate == 0.0
-    assert report.large_tier2_pr_count == 3
+    assert report.large_critical_path_pr_count == 3
 
 
 def test_pr_without_human_approval_is_not_a_zero_comment_approval():
@@ -864,7 +864,7 @@ def test_one_pull_request_counts_in_each_module_it_touches():
     assert result[BILLING].status == "SUPPRESSED_LOW_SAMPLE"
     # Only the split pull request touches auth, so two people know about it: k wins first.
     assert result[AUTH].status == "SUPPRESSED_K_ANONYMITY"
-    assert result[BILLING].large_tier2_pr_count is None
+    assert result[BILLING].large_critical_path_pr_count is None
 
 
 def test_excluded_files_do_not_add_lines_to_a_module():
@@ -874,7 +874,7 @@ def test_excluded_files_do_not_add_lines_to_a_module():
     prs = [pr, large_pr(author="tok-c"), large_pr(author="tok-d")]
     result = reports(prs)[BILLING]
     assert result.status == "SUPPRESSED_LOW_SAMPLE"
-    assert result.large_tier2_pr_count is None
+    assert result.large_critical_path_pr_count is None
 
 
 def test_heuristic_mode_buckets_the_keyword_directory():
@@ -962,11 +962,11 @@ def test_best_founded_basis_wins_when_two_rules_share_a_module():
     # Two different rules feed one module: a root Dockerfile declared in CODEOWNERS,
     # and any root file under the file-tree rule for the repository root.
     rules = (
-        make_tier_rule("Dockerfile", BASIS_CODEOWNERS),
-        make_tier_rule("*", BASIS_FILE_TREE),
-        make_tier_rule("services/billing/**", "KEYWORD"),
+        make_critical_path_rule("Dockerfile", BASIS_CODEOWNERS),
+        make_critical_path_rule("*", BASIS_FILE_TREE),
+        make_critical_path_rule("services/billing/**", "KEYWORD"),
     )
-    mixed = replace(heuristic_policy(), tier_2_rules=rules)
+    mixed = replace(heuristic_policy(), critical_path_rules=rules)
     assert assign_module("README.md", rules) == "_root" and assign_module("Dockerfile", rules) == "_root"
     docker = make_pr(
         created_at=NOW - timedelta(hours=2),
@@ -986,7 +986,7 @@ def test_best_founded_basis_wins_when_two_rules_share_a_module():
     }
     assert reports_list["_root"].basis == "CODEOWNERS"  # both bases found it; the declared one is named
     assert reports_list["services/billing"].basis == "KEYWORD"
-    keyword_only = replace(mixed, tier_2_rules=(rules[1], rules[2]))
+    keyword_only = replace(mixed, critical_path_rules=(rules[1], rules[2]))
     assert group_files_with_basis((make_file("README.md"),), keyword_only) == {"_root": ((make_file("README.md"),), "FILE_TREE")}
 
 
@@ -996,7 +996,7 @@ def test_module_report_refuses_to_leak_numbers_on_suppressed_modules():
             module_path=BILLING,
             status="SUPPRESSED_LOW_SAMPLE",
             basis="COGNITIVE_MD",
-            large_tier2_pr_count=2,
+            large_critical_path_pr_count=2,
         )
     with pytest.raises(ValueError):
         ModuleReport(
@@ -1031,7 +1031,7 @@ def test_naive_timestamps_are_rejected():
         make_comment("tok-b", naive)
 
 
-def test_no_tier2_pull_requests_gives_no_modules():
+def test_no_critical_path_pull_requests_gives_no_modules():
     pr = make_pr(
         created_at=NOW,
         merged_at=NOW,
@@ -1047,6 +1047,6 @@ def test_policy_below_floors_is_rejected():
                 "spec_version": "0.1",
                 "policy_owner": "team",
                 "privacy": {"min_distinct_contributors_k": 2},
-                "tiers": {"tier_2_critical": {"paths": ["a/**"]}},
+                "critical_paths": ["a/**"],
             }
         )

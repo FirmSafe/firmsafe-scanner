@@ -382,7 +382,7 @@
             "status",
             "window_days",
             "repo_overview",
-            "tier_2_modules",
+            "critical_path_modules",
             "diligence_continuity"
           ],
           "properties": {
@@ -403,8 +403,8 @@
               "required": [
                 "total_merged_prs_analyzed",
                 "bots_and_excluded_prs_skipped",
-                "tier_2_merged_prs",
-                "tier_2_pr_share_pct"
+                "critical_path_merged_prs",
+                "critical_path_pr_share_pct"
               ],
               "properties": {
                 "total_merged_prs_analyzed": {
@@ -415,18 +415,18 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "tier_2_merged_prs": {
+                "critical_path_merged_prs": {
                   "type": "integer",
                   "minimum": 0
                 },
-                "tier_2_pr_share_pct": {
+                "critical_path_pr_share_pct": {
                   "type": "number",
                   "minimum": 0.0,
                   "maximum": 100.0
                 }
               }
             },
-            "tier_2_modules": {
+            "critical_path_modules": {
               "type": "array",
               "items": {
                 "oneOf": [
@@ -469,7 +469,7 @@
                       "module_path",
                       "status",
                       "basis",
-                      "large_tier2_pr_count",
+                      "large_critical_path_pr_count",
                       "folded_duplicate_pr_count",
                       "zero_comment_approval_rate",
                       "fast_uncommented_approval_rate",
@@ -496,7 +496,7 @@
                           "KEYWORD"
                         ]
                       },
-                      "large_tier2_pr_count": {
+                      "large_critical_path_pr_count": {
                         "type": "integer",
                         "minimum": 3
                       },
@@ -585,7 +585,7 @@
                   "additionalProperties": false,
                   "required": [
                     "single_maintainer_module_count",
-                    "unowned_tier2_module_count",
+                    "unowned_critical_path_module_count",
                     "modules_by_concentration_bucket"
                   ],
                   "properties": {
@@ -593,7 +593,7 @@
                       "type": "integer",
                       "minimum": 0
                     },
-                    "unowned_tier2_module_count": {
+                    "unowned_critical_path_module_count": {
                       "type": "integer",
                       "minimum": 0
                     },

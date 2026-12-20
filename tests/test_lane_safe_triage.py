@@ -7,7 +7,7 @@ from pathlib import Path
 from firmsafe.lanes.safe.catalog import load_catalog
 from firmsafe.lanes.safe.evaluator import run_safe_lane
 from firmsafe.lanes.safe.triage import (
-    is_tier_2_path,
+    is_critical_path,
     triage_diff,
     triage_files,
 )
@@ -60,7 +60,7 @@ def test_catalog_has_twelve_original_controls_and_packaged_copy():
     assert root_copy.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
 
 
-def test_triage_selects_tier2_and_signal_files_only():
+def test_triage_selects_critical_path_and_signal_files_only():
     signals = parse_diff((FIXTURES / "safe_signals.diff").read_text(encoding="utf-8"))
     result = triage_diff((FIXTURES / "safe_signals.diff").read_text(encoding="utf-8"))
     assert result.files_triaged == 1
@@ -69,15 +69,15 @@ def test_triage_selects_tier2_and_signal_files_only():
 
     benign = parse_diff((FIXTURES / "safe_benign.diff").read_text(encoding="utf-8"))
     assert triage_files(benign).files == ()
-    assert not is_tier_2_path("docs/readme.md")
+    assert not is_critical_path("docs/readme.md")
 
 
 def test_trigger_scope_controls_selection():
     benign = parse_diff((FIXTURES / "safe_benign.diff").read_text(encoding="utf-8"))
     assert triage_files(benign, trigger_scope="all_code").files
-    assert triage_files(benign, trigger_scope="tier_2_only").files == ()
+    assert triage_files(benign, trigger_scope="critical_paths_only").files == ()
     signals = parse_diff((FIXTURES / "safe_signals.diff").read_text(encoding="utf-8"))
-    assert triage_files(signals, trigger_scope="tier_2_only").files
+    assert triage_files(signals, trigger_scope="critical_paths_only").files
 
 
 def test_diff_without_control_signals_makes_zero_model_calls():
@@ -112,5 +112,5 @@ def test_triage_skips_sensitive_and_binary_files(tmp_path):
 def test_policy_v2_trigger_scope_is_used_by_triage():
     policy_text = (FIXTURES / "cognitive_v2.md").read_text(encoding="utf-8")
     policy = load_policy(V2_POLICY)
-    assert policy.safe_compliance.trigger_scope == "tier_2_and_signals"
+    assert policy.safe_compliance.trigger_scope == "critical_paths_and_signals"
     assert policy_text

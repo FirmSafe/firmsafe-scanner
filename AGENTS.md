@@ -1,6 +1,6 @@
 # FirmSafe Engineering Contract
 
-`firmsafe` is an InfoSec-auditable CLI and Composite GitHub Action that measures Tier-2 Pull Request review compression without persisting source code or personal data to output artifacts. These invariants are what keep it auditable, so every change must keep them, whether a person or a coding agent makes the change. The detailed specification is in `SPEC.md` and the user documentation is in `README.md`.
+`firmsafe` is an InfoSec-auditable CLI and Composite GitHub Action that measures critical code path Pull Request review compression without persisting source code or personal data to output artifacts. These invariants are what keep it auditable, so every change must keep them, whether a person or a coding agent makes the change. The detailed specification is in `SPEC.md` and the user documentation is in `README.md`.
 
 ## Non-Negotiable Invariants
 1. **Supply-Chain & Stdlib Isolation:**
@@ -21,7 +21,7 @@
    - Process GitHub and GitLab login strings and commit SHAs transiently in volatile memory via `EphemeralPseudonymizer` (`os.urandom(32)` per-process HMAC-SHA256 key, discarded at exit). Persist zero personal data to disk.
    - Exception: when `--checkpoint-file` is explicitly enabled, the checkpoint carries a checkpoint-scoped random 256-bit HMAC key so tokens of partial results stay consistent across resumed runs. The checkpoint is written with owner-only permissions, holds only scan parameters, the resume position, that key and pseudonymized partial results, never holds account names, commit hashes, titles, file contents or diffs, is never exported, and is deleted when the scan completes.
    - Canonical `module_path` values are normalized POSIX directory prefixes without globs or leading/trailing slashes (e.g., `"services/billing"` or `"_root"`).
-   - Suppress all numeric metrics on any Tier-2 module with fewer than `min_distinct_contributors_k` (floor `3`) distinct human contributors over 180 days (`status: "SUPPRESSED_K_ANONYMITY"`) OR fewer than `min_large_prs_n` (floor `3`) qualifying large Tier-2 PRs in the scan window (`status: "SUPPRESSED_LOW_SAMPLE"`).
+   - Suppress all numeric metrics on any critical code path module with fewer than `min_distinct_contributors_k` (floor `3`) distinct human contributors over 180 days (`status: "SUPPRESSED_K_ANONYMITY"`) OR fewer than `min_large_prs_n` (floor `3`) qualifying large critical code path PRs in the scan window (`status: "SUPPRESSED_LOW_SAMPLE"`).
 5. **Non-Echoing Verifier Failures:**
-   - `verify_export.py` MUST NEVER interpolate or echo any key name or value from an untrusted JSON file into `stderr` or `stdout`. Log only fixed rule IDs and sanitized structural paths (e.g., `$.tier_2_modules[0].module_path` or `$.<unknown_key>`).
+   - `verify_export.py` MUST NEVER interpolate or echo any key name or value from an untrusted JSON file into `stderr` or `stdout`. Log only fixed rule IDs and sanitized structural paths (e.g., `$.critical_path_modules[0].module_path` or `$.<unknown_key>`).
 

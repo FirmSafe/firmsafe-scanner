@@ -325,15 +325,15 @@ def v01_receipt() -> dict:
         "repo_overview": {
             "total_merged_prs_analyzed": 120,
             "bots_and_excluded_prs_skipped": 20,
-            "tier_2_merged_prs": 24,
-            "tier_2_pr_share_pct": 20.0,
+            "critical_path_merged_prs": 24,
+            "critical_path_pr_share_pct": 20.0,
         },
-        "tier_2_modules": [
+        "critical_path_modules": [
             {
                 "module_path": "services/billing",
                 "status": "REPORTED",
                 "basis": "COGNITIVE_MD",
-                "large_tier2_pr_count": 9,
+                "large_critical_path_pr_count": 9,
                 "folded_duplicate_pr_count": 4,
                 "zero_comment_approval_rate": 0.444,
                 "fast_uncommented_approval_rate": 0.222,
@@ -375,7 +375,7 @@ def test_review_depth_chart_positions_and_numbers_come_from_fixture():
 
     ledger = next(
         module
-        for module in receipt["normalized"]["lanes"]["oversight"]["tier_2_modules"]
+        for module in receipt["normalized"]["lanes"]["oversight"]["critical_path_modules"]
         if module["module_path"] == "src/payments/ledger"
     )
     rects = result["rects"]
@@ -443,7 +443,7 @@ def test_run_comparison_puts_findings_licenses_and_module_flags_in_three_buckets
                 },
                 "oversight": {
                     "status": "COMPLETED",
-                    "tier_2_modules": [
+                    "critical_path_modules": [
                         {"module_path": "src/keep", "status": "REPORTED", "basis": "COGNITIVE_MD", "risk_flag": "HIGH_REVIEW_COMPRESSION"},
                         {"module_path": "src/change", "status": "REPORTED", "basis": "CODEOWNERS", "risk_flag": "MODERATE_REVIEW_COMPRESSION"},
                         {"module_path": "src/hidden", "status": "SUPPRESSED_K_ANONYMITY", "basis": "CODEOWNERS"},
@@ -462,7 +462,7 @@ def test_run_comparison_puts_findings_licenses_and_module_flags_in_three_buckets
         {"rule_id": "COPYLEFT_WARN", "severity": "LOW", "manifest_path": "package.json", "package_name": "keep-pkg", "package_version": "2.0.0", "spdx_id": "LGPL-3.0", "deal_consequence_tag": "IP_CHAIN_OF_TITLE_CONTAMINATION"},
         {"rule_id": "SOURCE_MAP", "severity": "HIGH", "manifest_path": "next.config.js", "package_name": None, "package_version": None, "spdx_id": None, "deal_consequence_tag": "SOURCE_MAP_SOURCE_DISCLOSURE"},
     ]
-    lanes_b["oversight"]["tier_2_modules"] = [
+    lanes_b["oversight"]["critical_path_modules"] = [
         {"module_path": "src/keep", "status": "REPORTED", "basis": "COGNITIVE_MD", "risk_flag": "HIGH_REVIEW_COMPRESSION"},
         {"module_path": "src/change", "status": "REPORTED", "basis": "CODEOWNERS", "risk_flag": "HEALTHY_OVERSIGHT"},
     ]
@@ -557,13 +557,13 @@ def test_all_modules_render_on_three_demo_presets_and_schema_v01():
             {
                 module["module_path"]
                 for receipt in receipts
-                for module in receipt["normalized"]["lanes"]["oversight"]["tier_2_modules"]
+                for module in receipt["normalized"]["lanes"]["oversight"]["critical_path_modules"]
                 if module["status"] != "REPORTED"
             }
         )
         for tab, markers in {
             "crosswalk": ["Framework Crosswalk & Findings", "OVERSIGHT-REVIEW-DEPTH", "Location (file_path:line_number)"],
-            "review": ["Critical-Path Review Depth by Module", "Privacy-Suppressed Modules", "Continuity & Bus-Factor"],
+            "review": ["Critical Code Path Review Depth by Module", "Privacy-Suppressed Modules", "Continuity & Bus-Factor"],
             "licenses": ["IP Chain-of-Title & Build Hygiene", "M&A diligence context:", "Manifests Scanned"],
             "timeline": ["Longitudinal Timeline & Run Diff", "Run-to-Run Diff Comparator"],
             "receipt": ["Live Verification Checklist", "Download Verified JSON", "Raw canonical JSON"],

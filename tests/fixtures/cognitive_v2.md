@@ -12,7 +12,7 @@ org_profile:
     - "SOC_2"
     - "GDPR"
     - "DORA"
-tier_2_paths:
+critical_paths:
   - "src/auth/**"
   - "src/billing/**"
   - "src/payments/**"
@@ -46,7 +46,7 @@ yours_ip_hygiene:
   check_source_maps: true
 safe_compliance:
   enabled: true
-  trigger_scope: "tier_2_and_signals"
+  trigger_scope: "critical_paths_and_signals"
   max_llm_files_per_pr: 25
   max_diff_chars_per_file: 12000
   post_inline_comments: false

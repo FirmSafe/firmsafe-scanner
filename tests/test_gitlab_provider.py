@@ -38,10 +38,8 @@ POLICY_TEXT = """---
 spec_version: "0.1"
 policy_owner: "team"
 window_days: 90
-tiers:
-  tier_2_critical:
-    paths:
-      - "services/billing/**"
+critical_paths:
+  - "services/billing/**"
 ---
 # policy
 """
@@ -262,8 +260,8 @@ def test_gitlab_scan_produces_the_same_verified_export_shape(tmp_path, gitlab, m
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert set(summary) == ve.ROOT_KEYS
     assert summary["repo_overview"]["total_merged_prs_analyzed"] == 4
-    assert summary["repo_overview"]["tier_2_merged_prs"] == 3
-    assert summary["tier_2_modules"] == [
+    assert summary["repo_overview"]["critical_path_merged_prs"] == 3
+    assert summary["critical_path_modules"] == [
         {
             "module_path": "services/billing",
             "status": "SUPPRESSED_LOW_SAMPLE",
@@ -281,11 +279,11 @@ def test_gitlab_scan_produces_the_same_verified_export_shape(tmp_path, gitlab, m
     ):
         assert leaked not in outputs, leaked
     assert captured.out.startswith("[FIRMSAFE-VERIFY-PASS]")
-    # The non-Tier-2 request only fetched its changes; it skipped the other resources.
-    non_tier2 = urllib.parse.quote(gitlab.project_path, safe="")
-    changes_paths = gitlab.calls_to(f"/projects/{non_tier2}/merge_requests/4/changes")
+    # The request not touching critical code paths only fetched its changes; it skipped the other resources.
+    non_critical_path = urllib.parse.quote(gitlab.project_path, safe="")
+    changes_paths = gitlab.calls_to(f"/projects/{non_critical_path}/merge_requests/4/changes")
     assert len(changes_paths) == 1
-    assert gitlab.calls_to(f"/projects/{non_tier2}/merge_requests/4/approvals") == []
+    assert gitlab.calls_to(f"/projects/{non_critical_path}/merge_requests/4/approvals") == []
 
 
 def test_gitlab_scan_result_builds_the_same_summary_without_the_cli(gitlab):
@@ -296,7 +294,7 @@ def test_gitlab_scan_result_builds_the_same_summary_without_the_cli(gitlab):
                 "spec_version": "0.1",
                 "policy_owner": "team",
                 "window_days": 90,
-                "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
+                "critical_paths": ["services/billing/**"],
             }
         ),
         now=parse_gitlab_time(NOW, "now"),
@@ -312,7 +310,7 @@ def test_gitlab_scan_result_builds_the_same_summary_without_the_cli(gitlab):
         "policy_mode",
         "privacy_policy",
         "repo_overview",
-        "tier_2_modules",
+        "critical_path_modules",
     }
     assert json.dumps(summary)
 
@@ -349,7 +347,7 @@ def test_check_pr_cli_works_for_cloud_and_self_managed(
             fake.project_path,
             "--pr",
             "7",
-            "--heuristic-tiers",
+            "--heuristic-critical-paths",
             "--lanes",
             "safe,yours",
             "--out-json",
@@ -479,7 +477,7 @@ def test_rate_limit_remaining_and_retry_after_abort_without_waiting(tmp_path, mo
             "spec_version": "0.1",
             "policy_owner": "team",
             "window_days": 90,
-            "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
+            "critical_paths": ["services/billing/**"],
         }
     )
     with pytest.raises(ApiBudgetError, match=r"Insufficient GitLab API quota remaining \(10 < 50\)"):
@@ -524,7 +522,7 @@ def test_gitlab_scan_checkpoint_resume_continues_without_listing_again(tmp_path,
             "spec_version": "0.1",
             "policy_owner": "team",
             "window_days": 90,
-            "tiers": {"tier_2_critical": {"paths": ["services/billing/**"]}},
+            "critical_paths": ["services/billing/**"],
         }
     )
     checkpoint = tmp_path / "cp.json"
@@ -556,7 +554,7 @@ def test_gitlab_scan_checkpoint_resume_continues_without_listing_again(tmp_path,
     assert not checkpoint.exists()
     assert len(resumed.records) == 3
     assert resumed.total_merged_prs_analyzed == 4
-    assert resumed.tier_2_merged_prs == 3
+    assert resumed.critical_path_merged_prs == 3
     encoded = urllib.parse.quote(fake.project_path, safe="")
     resumed_paths = [
         urllib.parse.urlsplit(url).path for _m, url, _h, _b in fake.calls[calls_before:]
@@ -578,7 +576,7 @@ def gitlab_v2_policy(notes: str = "Policy context notes for the resumed GitLab s
                 "data_classes": ["pii"],
                 "frameworks": ["ISO_27001_2022", "SOC_2", "GDPR"],
             },
-            "tier_2_paths": ["services/billing/**"],
+            "critical_paths": ["services/billing/**"],
             "oversight": {
                 "enabled": True,
                 "window_days": 90,
@@ -653,7 +651,7 @@ def test_gitlab_resume_refuses_a_tampered_effective_policy(tmp_path, gitlab):
             "compare_previous_window", False
         ),
         lambda effective: effective["org_profile"].__setitem__("frameworks", ["DORA"]),
-        lambda effective: effective["tier_2_rules"][0].__setitem__(
+        lambda effective: effective["critical_path_rules"][0].__setitem__(
             "raw_pattern", "services/other/**"
         ),
     ]

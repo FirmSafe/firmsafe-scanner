@@ -121,7 +121,7 @@ def _reported_module(
         "module_path": module_path,
         "status": "REPORTED",
         "basis": basis,
-        "large_tier2_pr_count": large_pr_count,
+        "large_critical_path_pr_count": large_pr_count,
         "folded_duplicate_pr_count": folded_count,
         "zero_comment_approval_rate": zero_rate,
         "fast_uncommented_approval_rate": fast_rate,
@@ -145,18 +145,18 @@ def _suppressed_module(module_path: str, status: str, basis: str) -> dict[str, A
 def _overview(
     total: int,
     bots: int,
-    tier2: int,
+    critical_path: int,
     *,
     jitter: int = 0,
 ) -> dict[str, Any]:
     total_value = total + jitter
-    tier2_value = tier2
-    share = round((tier2_value / total_value) * 100.0, 1) if total_value else 0.0
+    critical_path_value = critical_path
+    share = round((critical_path_value / total_value) * 100.0, 1) if total_value else 0.0
     return {
         "total_merged_prs_analyzed": total_value,
         "bots_and_excluded_prs_skipped": bots,
-        "tier_2_merged_prs": tier2_value,
-        "tier_2_pr_share_pct": share,
+        "critical_path_merged_prs": critical_path_value,
+        "critical_path_pr_share_pct": share,
     }
 
 
@@ -226,7 +226,7 @@ def _receipt(
                 "status": "COMPLETED",
                 "window_days": window_days,
                 "repo_overview": overview,
-                "tier_2_modules": modules,
+                "critical_path_modules": modules,
                 "diligence_continuity": continuity,
             },
         },
@@ -239,7 +239,7 @@ def _fintech_receipts() -> list[dict[str, Any]]:
     frameworks = ["ISO_27001_2022", "SOC_2", "GDPR", "DORA"]
     totals = [182, 201, 224, 243, 268, 291]
     bots = [38, 41, 45, 48, 52, 57]
-    tier2 = [28, 33, 37, 40, 44, 48]
+    critical_path = [28, 33, 37, 40, 44, 48]
     ledger_rates = [
         (0.385, 0.154, 2.4, 0.12, "HIGH_REVIEW_COMPRESSION", "DEGRADING", 0.02),
         (0.385, 0.154, 2.1, 0.11, "HIGH_REVIEW_COMPRESSION", "DEGRADING", 0.03),
@@ -340,7 +340,7 @@ def _fintech_receipts() -> list[dict[str, Any]]:
                 manifests_scanned=2,
                 sbom_used=week >= 2,
                 yours_findings=yours_findings,
-                overview=_overview(totals[week], bots[week], tier2[week], jitter=rng.randint(0, 2)),
+                overview=_overview(totals[week], bots[week], critical_path[week], jitter=rng.randint(0, 2)),
                 window_days=90,
                 modules=modules,
                 continuity=None,
@@ -355,7 +355,7 @@ def _ai_saas_receipts() -> list[dict[str, Any]]:
     frameworks = ["SOC_2", "GDPR", "EU_AI_ACT"]
     totals = [96, 112, 129, 141, 158, 174]
     bots = [14, 17, 19, 22, 24, 27]
-    tier2 = [17, 21, 24, 27, 30, 34]
+    critical_path = [17, 21, 24, 27, 30, 34]
     gateway_rates = [
         (0.42, 0.18, 2.2, 0.10, "HIGH_REVIEW_COMPRESSION"),
         (0.41, 0.17, 2.5, 0.12, "HIGH_REVIEW_COMPRESSION"),
@@ -467,7 +467,7 @@ def _ai_saas_receipts() -> list[dict[str, Any]]:
                 manifests_scanned=2,
                 sbom_used=week >= 3,
                 yours_findings=yours_findings,
-                overview=_overview(totals[week], bots[week], tier2[week], jitter=rng.randint(0, 2)),
+                overview=_overview(totals[week], bots[week], critical_path[week], jitter=rng.randint(0, 2)),
                 window_days=90,
                 modules=modules,
                 continuity=None,
@@ -482,7 +482,7 @@ def _diligence_receipts() -> list[dict[str, Any]]:
     frameworks = ["ISO_27001_2022", "SOC_2", "GDPR", "EU_AI_ACT", "DORA"]
     totals = [214, 231, 249, 262, 280, 301]
     bots = [31, 34, 36, 39, 42, 46]
-    tier2 = [34, 37, 40, 43, 46, 50]
+    critical_path = [34, 37, 40, 43, 46, 50]
     receipts: list[dict[str, Any]] = []
     for week in range(_WEEKS):
         modules = [
@@ -646,12 +646,12 @@ def _diligence_receipts() -> list[dict[str, Any]]:
                 manifests_scanned=2,
                 sbom_used=week >= 2,
                 yours_findings=yours_findings,
-                overview=_overview(totals[week], bots[week], tier2[week], jitter=rng.randint(0, 2)),
+                overview=_overview(totals[week], bots[week], critical_path[week], jitter=rng.randint(0, 2)),
                 window_days=180,
                 modules=modules,
                 continuity={
                     "single_maintainer_module_count": 3,
-                    "unowned_tier2_module_count": 2,
+                    "unowned_critical_path_module_count": 2,
                     "modules_by_concentration_bucket": {
                         "under_50_pct": 1,
                         "50_to_79_pct": 2,

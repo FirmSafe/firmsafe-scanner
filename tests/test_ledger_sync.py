@@ -85,7 +85,7 @@ def test_sync_attempt_without_required_flags_sends_nothing(tmp_path, monkeypatch
 
 def test_sync_failing_export_sends_nothing_and_deletes_export(tmp_path, monkeypatch, capsys):
     payload = v2_export()
-    payload["lanes"]["oversight"]["tier_2_modules"][0]["module_path"] = "src/alice@example.com"
+    payload["lanes"]["oversight"]["critical_path_modules"][0]["module_path"] = "src/alice@example.com"
     target = write_export(tmp_path, payload)
     monkeypatch.chdir(tmp_path)
     set_token(monkeypatch)
